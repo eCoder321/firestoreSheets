@@ -1,31 +1,58 @@
 "use client";
 
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useState, useMemo, useRef, useCallback } from "react";
 import {
   useReactTable,
   getCoreRowModel,
+  getSortedRowModel,
+  getFilteredRowModel,
   flexRender,
   createColumnHelper,
+  type SortingState,
+  type ColumnFiltersState,
 } from "@tanstack/react-table";
 import { motion, AnimatePresence } from "framer-motion";
-import { 
-  ArrowLeft, 
-  Search, 
-  ChevronLeft, 
-  ChevronRight, 
-  Filter, 
+import {
+  ArrowLeft,
+  Search,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  ChevronDown,
+  ChevronsUpDown,
+  Filter,
   Type,
   Hash,
   Braces,
   Database,
   X,
   Plus,
-  Trash2
+  Trash2,
+  Download,
+  Undo2,
+  ToggleLeft,
+  ToggleRight,
 } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/lib/cn";
 
+// ─── Types ───────────────────────────────────────────────────────────────────
+
+interface CollectionExplorerProps {
+  collectionId: string;
+}
+
+interface UndoEntry {
+  docId: string;
+  field: string;
+  previousValue: any;
+  newValue: any;
+}
+
+const columnHelper = createColumnHelper<any>();
+
 // ─── JSON Inspector Modal ────────────────────────────────────────────────────
+
 const JsonModal = ({
   isOpen,
   onClose,
@@ -36,117 +63,109 @@ const JsonModal = ({
   onClose: () => void;
   data: any;
   title: string;
-}) => {
-  return (
-    <AnimatePresence>
-      {isOpen && (
-        <>
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={onClose}
+}) => (
+  <AnimatePresence>
+    {isOpen && (
+      <>
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          onClick={onClose}
+          style={{
+            position: "fixed",
+            inset: 0,
+            backgroundColor: "rgba(0,0,0,0.25)",
+            backdropFilter: "blur(4px)",
+            zIndex: 50,
+          }}
+        />
+        <motion.div
+          initial={{ opacity: 0, scale: 0.96, y: -16 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          exit={{ opacity: 0, scale: 0.96, y: -16 }}
+          transition={{ type: "spring", stiffness: 400, damping: 30 }}
+          style={{
+            position: "fixed",
+            left: "50%",
+            top: "50%",
+            transform: "translate(-50%, -50%)",
+            width: "100%",
+            maxWidth: 640,
+            maxHeight: "80vh",
+            backgroundColor: "#fff",
+            borderRadius: 20,
+            boxShadow: "0 24px 64px rgba(0,0,0,0.14)",
+            zIndex: 51,
+            overflow: "hidden",
+            display: "flex",
+            flexDirection: "column",
+          }}
+        >
+          <div
             style={{
-              position: "fixed",
-              inset: 0,
-              backgroundColor: "rgba(0,0,0,0.25)",
-              backdropFilter: "blur(4px)",
-              zIndex: 50,
-            }}
-          />
-          <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: -16 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: -16 }}
-            transition={{ type: "spring", stiffness: 400, damping: 30 }}
-            style={{
-              position: "fixed",
-              left: "50%",
-              top: "50%",
-              transform: "translate(-50%, -50%)",
-              width: "100%",
-              maxWidth: 640,
-              maxHeight: "80vh",
-              backgroundColor: "#fff",
-              borderRadius: 20,
-              boxShadow: "0 24px 64px rgba(0,0,0,0.14)",
-              zIndex: 51,
-              overflow: "hidden",
+              padding: "20px 24px",
+              borderBottom: "1px solid #e8e8e8",
               display: "flex",
-              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "space-between",
             }}
           >
-            <div
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <div
+                style={{
+                  padding: 8,
+                  borderRadius: 10,
+                  backgroundColor: "rgba(0,122,255,0.1)",
+                  color: "#007AFF",
+                  display: "flex",
+                }}
+              >
+                <Braces size={18} />
+              </div>
+              <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>{title}</h3>
+            </div>
+            <button
+              onClick={onClose}
               style={{
-                padding: "20px 24px",
-                borderBottom: "1px solid #e8e8e8",
                 display: "flex",
                 alignItems: "center",
-                justifyContent: "space-between",
+                justifyContent: "center",
+                width: 32,
+                height: 32,
+                borderRadius: "50%",
+                border: "none",
+                backgroundColor: "transparent",
+                cursor: "pointer",
+                color: "#999",
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                <div
-                  style={{
-                    padding: 8,
-                    borderRadius: 10,
-                    backgroundColor: "rgba(0,122,255,0.1)",
-                    color: "#007AFF",
-                    display: "flex",
-                  }}
-                >
-                  <Braces size={18} />
-                </div>
-                <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>{title}</h3>
-              </div>
-              <button
-                onClick={onClose}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  width: 32,
-                  height: 32,
-                  borderRadius: "50%",
-                  border: "none",
-                  backgroundColor: "transparent",
-                  cursor: "pointer",
-                  color: "#999",
-                }}
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <div style={{ padding: 24, overflow: "auto", backgroundColor: "#f8f8f8" }}>
-              <pre
-                style={{
-                  fontSize: 13,
-                  fontFamily: "ui-monospace, 'SF Mono', Menlo, monospace",
-                  color: "#444",
-                  lineHeight: 1.7,
-                  margin: 0,
-                  whiteSpace: "pre-wrap",
-                  wordBreak: "break-word",
-                }}
-              >
-                {JSON.stringify(data, null, 2)}
-              </pre>
-            </div>
-          </motion.div>
-        </>
-      )}
-    </AnimatePresence>
-  );
-};
-
-// ─── Types ───────────────────────────────────────────────────────────────────
-interface CollectionExplorerProps {
-  collectionId: string;
-}
-
-const columnHelper = createColumnHelper<any>();
+              <X size={18} />
+            </button>
+          </div>
+          <div style={{ padding: 24, overflow: "auto", backgroundColor: "#f8f8f8" }}>
+            <pre
+              style={{
+                fontSize: 13,
+                fontFamily: "ui-monospace, 'SF Mono', Menlo, monospace",
+                color: "#444",
+                lineHeight: 1.7,
+                margin: 0,
+                whiteSpace: "pre-wrap",
+                wordBreak: "break-word",
+              }}
+            >
+              {JSON.stringify(data, null, 2)}
+            </pre>
+          </div>
+        </motion.div>
+      </>
+    )}
+  </AnimatePresence>
+);
 
 // ─── Editable Cell ────────────────────────────────────────────────────────────
+
 const EditableCell = ({
   value: initialValue,
   row,
@@ -154,13 +173,15 @@ const EditableCell = ({
   collectionId,
   onUpdate,
   onViewComplex,
+  fieldType,
 }: {
   value: any;
   row: any;
   column: any;
   collectionId: string;
-  onUpdate: (val: any) => void;
+  onUpdate: (val: any, previousValue: any) => void;
   onViewComplex: (val: any, label: string) => void;
+  fieldType: "boolean" | "number" | "string" | "object" | "null";
 }) => {
   const [value, setValue] = useState(initialValue);
   const [isEditing, setIsEditing] = useState(false);
@@ -170,150 +191,228 @@ const EditableCell = ({
     setValue(initialValue);
   }, [initialValue]);
 
-  const onBlur = async () => {
+  const commitEdit = async (newVal: any) => {
     setIsEditing(false);
-    if (value === initialValue) return;
+    if (newVal === initialValue) return;
+    // ── Optimistic update: set local state immediately ──
+    const prev = initialValue;
+    onUpdate(newVal, prev);
     setIsSaving(true);
     try {
-      const field = column.id;
       const res = await fetch(
         `/api/documents/${collectionId}/${row.original.id}`,
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ [field]: value }),
+          body: JSON.stringify({ [column.id]: newVal }),
         }
       );
       if (!res.ok) throw new Error("Update failed");
-      onUpdate(value);
     } catch (err) {
       console.error(err);
+      // Revert on failure
       setValue(initialValue);
+      onUpdate(prev, newVal);
     } finally {
       setIsSaving(false);
     }
   };
 
+  const onBlur = () => commitEdit(value);
+
+  // ── Boolean: click-to-toggle, no edit state needed ──
+  if (fieldType === "boolean" || typeof value === "boolean") {
+    const boolVal = Boolean(value);
+    return (
+      <button
+        onClick={async () => {
+          const newVal = !boolVal;
+          const prev = boolVal;
+          onUpdate(newVal, prev);
+          await fetch(`/api/documents/${collectionId}/${row.original.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ [column.id]: newVal }),
+          });
+        }}
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 6,
+          padding: "4px 12px 4px 8px",
+          borderRadius: 999,
+          border: "none",
+          fontSize: 12,
+          fontWeight: 700,
+          textTransform: "uppercase",
+          letterSpacing: "0.06em",
+          cursor: "pointer",
+          fontFamily: "inherit",
+          transition: "all 0.15s",
+          ...(boolVal
+            ? { backgroundColor: "#ecfdf5", color: "#059669", boxShadow: "inset 0 0 0 1px rgba(5,150,105,0.2)" }
+            : { backgroundColor: "#f5f5f5", color: "#777", boxShadow: "inset 0 0 0 1px rgba(0,0,0,0.08)" }),
+        }}
+        title="Click to toggle"
+      >
+        {boolVal ? <ToggleRight size={14} /> : <ToggleLeft size={14} style={{ opacity: 0.5 }} />}
+        {boolVal ? "True" : "False"}
+      </button>
+    );
+  }
+
+  // ── Complex object: show inspector button ──
+  if (typeof value === "object" && value !== null) {
+    return (
+      <button
+        onClick={() => onViewComplex(value, column.id)}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 6,
+          padding: "4px 10px",
+          borderRadius: 8,
+          border: "1px solid #e8e8e8",
+          backgroundColor: "#f8f8f8",
+          color: "#888",
+          fontSize: 12,
+          fontWeight: 500,
+          cursor: "pointer",
+          transition: "all 0.15s",
+          fontFamily: "inherit",
+        }}
+      >
+        <Braces size={13} />
+        <span>View Map</span>
+      </button>
+    );
+  }
+
+  // ── Null / undefined ──
+  if (value === null || value === undefined) {
+    return (
+      <span
+        onClick={() => setIsEditing(true)}
+        style={{ color: "#ccc", fontStyle: "italic", fontSize: 13, cursor: "text" }}
+      >
+        null
+      </span>
+    );
+  }
+
+  // ── Editable (number or string) ──
   if (isEditing) {
     return (
       <input
         autoFocus
+        type={fieldType === "number" ? "number" : "text"}
         value={value ?? ""}
-        onChange={(e) => setValue(e.target.value)}
+        onChange={(e) =>
+          setValue(fieldType === "number" ? parseFloat(e.target.value) : e.target.value)
+        }
         onBlur={onBlur}
-        onKeyDown={(e) => e.key === "Enter" && onBlur()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") onBlur();
+          if (e.key === "Escape") { setValue(initialValue); setIsEditing(false); }
+        }}
         style={{
           width: "100%",
           height: 36,
-          padding: "0 12px",
+          padding: fieldType === "number" ? "0 12px" : "0 12px",
           border: "2px solid #007AFF",
           borderRadius: 8,
           fontSize: 14,
           outline: "none",
           backgroundColor: "#fff",
           boxShadow: "0 0 0 3px rgba(0,122,255,0.15)",
+          fontFamily: "inherit",
+          textAlign: fieldType === "number" ? "right" : "left",
         }}
       />
     );
   }
 
-  const isComplex = typeof value === "object" && value !== null;
-
   return (
     <div
-      onDoubleClick={() => !isComplex && setIsEditing(true)}
+      onDoubleClick={() => setIsEditing(true)}
       style={{
         width: "100%",
         height: "100%",
         display: "flex",
         alignItems: "center",
-        cursor: isComplex ? "default" : "text",
+        cursor: "text",
         opacity: isSaving ? 0.4 : 1,
         transition: "opacity 0.2s",
+        justifyContent: fieldType === "number" ? "flex-end" : "flex-start",
       }}
     >
-      {value === null || value === undefined ? (
-        <span style={{ color: "#ccc", fontStyle: "italic", fontSize: 13 }}>null</span>
-      ) : typeof value === "boolean" ? (
-        <span
-          onClick={() => {
-            const newVal = !value;
-            setValue(newVal);
-            onUpdate(newVal);
-            fetch(`/api/documents/${collectionId}/${row.original.id}`, {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ [column.id]: newVal }),
-            });
-          }}
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "4px 14px",
-            minWidth: 64,
-            borderRadius: 999,
-            fontSize: 11,
-            fontWeight: 700,
-            textTransform: "uppercase",
-            letterSpacing: "0.06em",
-            cursor: "pointer",
-            userSelect: "none",
-            transition: "all 0.15s",
-            ...(value
-              ? {
-                  backgroundColor: "#ecfdf5",
-                  color: "#059669",
-                  boxShadow: "inset 0 0 0 1px rgba(5,150,105,0.2)",
-                }
-              : {
-                  backgroundColor: "#f5f5f5",
-                  color: "#777",
-                  boxShadow: "inset 0 0 0 1px rgba(0,0,0,0.08)",
-                }),
-          }}
-        >
-          {value ? "True" : "False"}
-        </span>
-      ) : isComplex ? (
-        <button
-          onClick={() => onViewComplex(value, column.id)}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-            padding: "4px 10px",
-            borderRadius: 8,
-            border: "1px solid #e8e8e8",
-            backgroundColor: "#f8f8f8",
-            color: "#888",
-            fontSize: 12,
-            fontWeight: 500,
-            cursor: "pointer",
-            transition: "all 0.15s",
-          }}
-        >
-          <Braces size={13} />
-          <span>View Map</span>
-        </button>
-      ) : (
-        <span
-          style={{
-            fontSize: 14,
-            color: "#1d1d1f",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-            maxWidth: 280,
-            display: "block",
-          }}
-        >
-          {String(value)}
-        </span>
-      )}
+      <span
+        style={{
+          fontSize: 14,
+          color: fieldType === "number" ? "#374151" : "#1d1d1f",
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+          whiteSpace: "nowrap",
+          maxWidth: 280,
+          display: "block",
+          fontVariantNumeric: fieldType === "number" ? "tabular-nums" : undefined,
+        }}
+      >
+        {String(value)}
+      </span>
     </div>
   );
 };
+
+// ─── Infer field type from schema data ────────────────────────────────────────
+function inferFieldType(data: any[], field: string): "boolean" | "number" | "string" | "object" | "null" {
+  for (const row of data) {
+    const val = row[field];
+    if (val === null || val === undefined) continue;
+    if (typeof val === "boolean") return "boolean";
+    if (typeof val === "number") return "number";
+    if (typeof val === "object") return "object";
+    return "string";
+  }
+  return "string";
+}
+
+// ─── Export helpers ───────────────────────────────────────────────────────────
+function exportAsCSV(rows: any[], schema: string[], collectionId: string) {
+  const headers = ["id", ...schema.filter((k) => k !== "id")];
+  const csv = [
+    headers.join(","),
+    ...rows.map((row) =>
+      headers
+        .map((h) => {
+          const val = row[h];
+          if (val === null || val === undefined) return "";
+          if (typeof val === "object") return `"${JSON.stringify(val).replace(/"/g, '""')}"`;
+          const str = String(val);
+          return str.includes(",") || str.includes('"') || str.includes("\n")
+            ? `"${str.replace(/"/g, '""')}"`
+            : str;
+        })
+        .join(",")
+    ),
+  ].join("\n");
+  downloadFile(csv, `${collectionId}.csv`, "text/csv");
+}
+
+function exportAsJSON(rows: any[], collectionId: string) {
+  const json = JSON.stringify(rows, null, 2);
+  downloadFile(json, `${collectionId}.json`, "application/json");
+}
+
+function downloadFile(content: string, filename: string, mimeType: string) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 export default function CollectionExplorer({ collectionId }: CollectionExplorerProps) {
@@ -323,6 +422,26 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
   const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeJson, setActiveJson] = useState<{ data: any; label: string } | null>(null);
+
+  // ── Sort, Filter, Undo ──
+  const [sorting, setSorting] = useState<SortingState>([]);
+  const [globalFilter, setGlobalFilter] = useState("");
+  const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
+
+  // ── Export dropdown ──
+  const [showExport, setShowExport] = useState(false);
+  const exportRef = useRef<HTMLDivElement>(null);
+
+  // Close export dropdown on outside click
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (exportRef.current && !exportRef.current.contains(e.target as Node)) {
+        setShowExport(false);
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, []);
 
   const fetchData = async () => {
     try {
@@ -341,6 +460,30 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
   useEffect(() => {
     fetchData();
   }, [collectionId]);
+
+  // ── Undo: Cmd+Z / Ctrl+Z ──
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "z" && undoStack.length > 0) {
+        e.preventDefault();
+        const last = undoStack[undoStack.length - 1];
+        // Revert: set local state and call API with previous value
+        setData((old) =>
+          old.map((row) =>
+            row.id === last.docId ? { ...row, [last.field]: last.previousValue } : row
+          )
+        );
+        setUndoStack((s) => s.slice(0, -1));
+        fetch(`/api/documents/${collectionId}/${last.docId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ [last.field]: last.previousValue }),
+        });
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [undoStack, collectionId]);
 
   const handleAddDocument = async () => {
     setIsCreating(true);
@@ -367,13 +510,29 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
     }
   };
 
-  const updateData = (rowIndex: number, columnId: string, value: any) => {
-    setData((old) =>
-      old.map((row, index) =>
-        index === rowIndex ? { ...old[rowIndex]!, [columnId]: value } : row
-      )
-    );
-  };
+  // Optimistic update: called immediately before API call
+  const updateData = useCallback(
+    (rowIndex: number, columnId: string, newValue: any, previousValue: any) => {
+      setData((old) =>
+        old.map((row, i) => (i === rowIndex ? { ...old[rowIndex]!, [columnId]: newValue } : row))
+      );
+      // Push to undo stack (cap at 20)
+      setUndoStack((s) => [
+        ...s.slice(-19),
+        { docId: data[rowIndex]?.id, field: columnId, previousValue, newValue },
+      ]);
+    },
+    [data]
+  );
+
+  // Infer types from actual data
+  const fieldTypes = useMemo(() => {
+    const types: Record<string, "boolean" | "number" | "string" | "object" | "null"> = {};
+    for (const key of schema) {
+      types[key] = inferFieldType(data, key);
+    }
+    return types;
+  }, [schema, data]);
 
   const columns = useMemo(() => {
     const baseColumns = [
@@ -396,6 +555,7 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
             {info.getValue()}
           </span>
         ),
+        enableSorting: true,
       }),
     ];
 
@@ -405,7 +565,15 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
         columnHelper.accessor(key, {
           header: () => (
             <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <Type size={12} />
+              {fieldTypes[key] === "number" ? (
+                <Hash size={12} />
+              ) : fieldTypes[key] === "boolean" ? (
+                <ToggleRight size={12} />
+              ) : fieldTypes[key] === "object" ? (
+                <Braces size={12} />
+              ) : (
+                <Type size={12} />
+              )}
               <span>{key}</span>
             </span>
           ),
@@ -415,21 +583,23 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
               row={info.row}
               column={info.column}
               collectionId={collectionId}
-              onUpdate={(val) => updateData(info.row.index, info.column.id, val)}
+              fieldType={fieldTypes[key] ?? "string"}
+              onUpdate={(val, prev) => updateData(info.row.index, info.column.id, val, prev)}
               onViewComplex={(val, label) => setActiveJson({ data: val, label })}
             />
           ),
+          enableSorting: true,
+          sortingFn: "alphanumeric",
         })
       );
 
     const actionColumn = [
       columnHelper.display({
         id: "actions",
-        header: () => <span>Actions</span>,
+        header: () => null,
         cell: (info) => (
           <button
             onClick={() => handleDeleteDocument(info.row.original.id)}
-            className="group-row-action"
             style={{
               display: "flex",
               alignItems: "center",
@@ -458,40 +628,55 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
             <Trash2 size={15} />
           </button>
         ),
+        enableSorting: false,
       }),
     ];
 
     return [...baseColumns, ...dynamicColumns, ...actionColumn];
-  }, [schema, collectionId]);
+  }, [schema, collectionId, fieldTypes, updateData]);
 
   const table = useReactTable({
     data,
     columns,
+    state: { sorting, globalFilter },
+    onSortingChange: setSorting,
+    onGlobalFilterChange: setGlobalFilter,
     getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+    getFilteredRowModel: getFilteredRowModel(),
+    enableSorting: true,
+    globalFilterFn: "includesString",
   });
+
+  // Visible rows after filter & sort (for export)
+  const visibleRows = table.getRowModel().rows.map((r) => r.original);
 
   // ── Loading ──
   if (loading) {
     return (
-      // Use flex: 1 so the loader fills the parent shell, not the full viewport
-      <div
-        style={{
-          display: "flex",
-          flex: 1,
-          minHeight: 0,
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        <div
+      <div style={{ display: "flex", flex: 1, minHeight: 0, alignItems: "center", justifyContent: "center" }}>
+        <motion.div
+          animate={{ scale: [1, 1.15, 1], opacity: [0.4, 1, 0.4] }}
+          transition={{ duration: 1.4, repeat: Infinity, ease: "easeInOut" }}
           style={{
-            width: 10,
-            height: 10,
+            width: 12,
+            height: 12,
             borderRadius: "50%",
             backgroundColor: "var(--accent)",
-            animation: "ping 1.2s ease-in-out infinite",
           }}
         />
+      </div>
+    );
+  }
+
+  // ── Error ──
+  if (error) {
+    return (
+      <div style={{ display: "flex", flex: 1, minHeight: 0, alignItems: "center", justifyContent: "center", padding: 32, textAlign: "center" }}>
+        <div>
+          <p style={{ fontSize: 17, fontWeight: 700, color: "#1d1d1f", marginBottom: 8 }}>Failed to load collection</p>
+          <p style={{ color: "#999", fontSize: 14 }}>{error}</p>
+        </div>
       </div>
     );
   }
@@ -499,7 +684,7 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
   // ── Main Layout ──
   return (
     <>
-      {/* Outer chrome: fills the flex parent shell, does NOT own viewport height */}
+      {/* Outer chrome */}
       <div
         style={{
           display: "flex",
@@ -511,7 +696,7 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
           boxSizing: "border-box",
         }}
       >
-        {/* White card that floats inside the chrome */}
+        {/* White floating card */}
         <div
           style={{
             display: "flex",
@@ -531,7 +716,7 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
               alignItems: "center",
               justifyContent: "space-between",
               height: 64,
-              padding: "0 28px",
+              padding: "0 20px",
               borderBottom: "1px solid #ebebeb",
               backgroundColor: "rgba(255,255,255,0.92)",
               backdropFilter: "blur(20px)",
@@ -539,34 +724,34 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
               position: "sticky",
               top: 0,
               zIndex: 20,
-              gap: 16,
+              gap: 12,
             }}
           >
             {/* Left: back + title */}
-            <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, flexShrink: 1 }}>
               <Link
                 href="/dashboard"
                 style={{
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  width: 36,
-                  height: 36,
-                  borderRadius: 9,
+                  width: 32,
+                  height: 32,
+                  borderRadius: 8,
                   backgroundColor: "#f5f5f5",
                   color: "#555",
                   textDecoration: "none",
                   flexShrink: 0,
                 }}
               >
-                <ArrowLeft size={18} />
+                <ArrowLeft size={16} />
               </Link>
               <h1
                 style={{
                   display: "flex",
                   alignItems: "center",
-                  gap: 10,
-                  fontSize: 17,
+                  gap: 8,
+                  fontSize: 16,
                   fontWeight: 700,
                   color: "#1d1d1f",
                   margin: 0,
@@ -575,20 +760,20 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
                   textOverflow: "ellipsis",
                 }}
               >
-                <Database size={17} style={{ color: "#007AFF", flexShrink: 0 }} />
+                <Database size={15} style={{ color: "#007AFF", flexShrink: 0 }} />
                 <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{collectionId}</span>
               </h1>
             </div>
 
-            {/* Right: actions */}
-            <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
+            {/* Right: controls */}
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
               {/* Search */}
               <div style={{ position: "relative" }}>
                 <Search
-                  size={14}
+                  size={13}
                   style={{
                     position: "absolute",
-                    left: 11,
+                    left: 10,
                     top: "50%",
                     transform: "translateY(-50%)",
                     color: "#aaa",
@@ -598,39 +783,146 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
                 <input
                   type="text"
                   placeholder="Search..."
+                  value={globalFilter}
+                  onChange={(e) => setGlobalFilter(e.target.value)}
                   style={{
-                    paddingLeft: 32,
-                    paddingRight: 12,
-                    height: 36,
-                    width: 200,
+                    paddingLeft: 30,
+                    paddingRight: globalFilter ? 28 : 10,
+                    height: 34,
+                    width: 180,
                     backgroundColor: "#f5f5f5",
                     border: "1px solid #e8e8e8",
-                    borderRadius: 10,
-                    fontSize: 14,
+                    borderRadius: 9,
+                    fontSize: 13,
                     color: "#1d1d1f",
                     outline: "none",
                     fontFamily: "inherit",
                   }}
+                  onFocus={(e) => (e.target.style.borderColor = "#007AFF")}
+                  onBlur={(e) => (e.target.style.borderColor = "#e8e8e8")}
                 />
+                {globalFilter && (
+                  <button
+                    onClick={() => setGlobalFilter("")}
+                    style={{
+                      position: "absolute",
+                      right: 8,
+                      top: "50%",
+                      transform: "translateY(-50%)",
+                      display: "flex",
+                      border: "none",
+                      background: "none",
+                      cursor: "pointer",
+                      color: "#aaa",
+                      padding: 0,
+                    }}
+                  >
+                    <X size={12} />
+                  </button>
+                )}
               </div>
-              {/* Filter */}
-              <button
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  width: 36,
-                  height: 36,
-                  borderRadius: 9,
-                  border: "1px solid #e8e8e8",
-                  backgroundColor: "#f5f5f5",
-                  color: "#666",
-                  cursor: "pointer",
-                  flexShrink: 0,
-                }}
-              >
-                <Filter size={16} />
-              </button>
+
+              {/* Undo */}
+              {undoStack.length > 0 && (
+                <button
+                  title={`Undo last edit (Cmd+Z) — ${undoStack.length} in stack`}
+                  onClick={() => {
+                    window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true }));
+                  }}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 5,
+                    height: 34,
+                    padding: "0 10px",
+                    borderRadius: 9,
+                    border: "1px solid #e8e8e8",
+                    backgroundColor: "#f5f5f5",
+                    color: "#555",
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    fontFamily: "inherit",
+                  }}
+                >
+                  <Undo2 size={13} />
+                  <span>{undoStack.length}</span>
+                </button>
+              )}
+
+              {/* Export */}
+              <div style={{ position: "relative" }} ref={exportRef}>
+                <button
+                  onClick={() => setShowExport((v) => !v)}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 5,
+                    height: 34,
+                    padding: "0 12px",
+                    borderRadius: 9,
+                    border: "1px solid #e8e8e8",
+                    backgroundColor: "#f5f5f5",
+                    color: "#555",
+                    fontSize: 13,
+                    fontWeight: 500,
+                    cursor: "pointer",
+                    fontFamily: "inherit",
+                  }}
+                >
+                  <Download size={14} />
+                  <span>Export</span>
+                </button>
+                <AnimatePresence>
+                  {showExport && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -6, scale: 0.97 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -6, scale: 0.97 }}
+                      transition={{ type: "spring", stiffness: 500, damping: 30 }}
+                      style={{
+                        position: "absolute",
+                        top: "calc(100% + 6px)",
+                        right: 0,
+                        zIndex: 30,
+                        backgroundColor: "#fff",
+                        borderRadius: 12,
+                        boxShadow: "0 8px 24px rgba(0,0,0,0.1), 0 0 0 1px rgba(0,0,0,0.06)",
+                        overflow: "hidden",
+                        minWidth: 140,
+                      }}
+                    >
+                      {[
+                        { label: "Export as CSV", action: () => exportAsCSV(visibleRows, schema, collectionId) },
+                        { label: "Export as JSON", action: () => exportAsJSON(visibleRows, collectionId) },
+                      ].map(({ label, action }) => (
+                        <button
+                          key={label}
+                          onClick={() => { action(); setShowExport(false); }}
+                          style={{
+                            display: "block",
+                            width: "100%",
+                            padding: "10px 16px",
+                            textAlign: "left",
+                            border: "none",
+                            backgroundColor: "transparent",
+                            fontSize: 13,
+                            fontWeight: 500,
+                            color: "#1d1d1f",
+                            cursor: "pointer",
+                            fontFamily: "inherit",
+                          }}
+                          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = "#f5f5f5")}
+                          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "transparent")}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+
               {/* Add Document */}
               <button
                 disabled={isCreating}
@@ -638,15 +930,15 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
                 style={{
                   display: "flex",
                   alignItems: "center",
-                  gap: 8,
-                  paddingLeft: 16,
-                  paddingRight: 16,
-                  height: 36,
+                  gap: 6,
+                  paddingLeft: 14,
+                  paddingRight: 14,
+                  height: 34,
                   backgroundColor: "#1d1d1f",
                   color: "#fff",
                   border: "none",
-                  borderRadius: 10,
-                  fontSize: 14,
+                  borderRadius: 9,
+                  fontSize: 13,
                   fontWeight: 600,
                   cursor: isCreating ? "not-allowed" : "pointer",
                   opacity: isCreating ? 0.55 : 1,
@@ -654,7 +946,7 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
                   fontFamily: "inherit",
                 }}
               >
-                <Plus size={15} />
+                <Plus size={14} />
                 <span>Add Document</span>
               </button>
             </div>
@@ -666,30 +958,51 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
               <thead>
                 {table.getHeaderGroups().map((headerGroup) => (
                   <tr key={headerGroup.id}>
-                    {headerGroup.headers.map((header) => (
-                      <th
-                        key={header.id}
-                        style={{
-                          position: "sticky",
-                          top: 0,
-                          height: 44,
-                          padding: "0 20px",
-                          textAlign: "left",
-                          fontSize: 11,
-                          fontWeight: 600,
-                          textTransform: "uppercase",
-                          letterSpacing: "0.07em",
-                          color: "#999",
-                          borderBottom: "1px solid #ebebeb",
-                          borderRight: "1px solid #f0f0f0",
-                          backgroundColor: "#fafafa",
-                          whiteSpace: "nowrap",
-                          zIndex: 10,
-                        }}
-                      >
-                        {flexRender(header.column.columnDef.header, header.getContext())}
-                      </th>
-                    ))}
+                    {headerGroup.headers.map((header) => {
+                      const sorted = header.column.getIsSorted();
+                      const canSort = header.column.getCanSort();
+                      return (
+                        <th
+                          key={header.id}
+                          onClick={canSort ? header.column.getToggleSortingHandler() : undefined}
+                          style={{
+                            position: "sticky",
+                            top: 0,
+                            height: 44,
+                            padding: "0 20px",
+                            textAlign: "left",
+                            fontSize: 11,
+                            fontWeight: 600,
+                            textTransform: "uppercase",
+                            letterSpacing: "0.07em",
+                            color: sorted ? "#007AFF" : "#999",
+                            borderBottom: "1px solid #ebebeb",
+                            borderRight: "1px solid #f0f0f0",
+                            backgroundColor: "#fafafa",
+                            whiteSpace: "nowrap",
+                            zIndex: 10,
+                            cursor: canSort ? "pointer" : "default",
+                            userSelect: "none",
+                            transition: "color 0.15s",
+                          }}
+                        >
+                          <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+                            {flexRender(header.column.columnDef.header, header.getContext())}
+                            {canSort && (
+                              <span style={{ display: "flex", opacity: sorted ? 1 : 0.3 }}>
+                                {sorted === "asc" ? (
+                                  <ChevronUp size={12} />
+                                ) : sorted === "desc" ? (
+                                  <ChevronDown size={12} />
+                                ) : (
+                                  <ChevronsUpDown size={12} />
+                                )}
+                              </span>
+                            )}
+                          </div>
+                        </th>
+                      );
+                    })}
                   </tr>
                 ))}
               </thead>
@@ -700,8 +1013,7 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
                     style={{ backgroundColor: rowIndex % 2 === 0 ? "#fff" : "#fdfcfc" }}
                     onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = "#f5f9ff")}
                     onMouseLeave={(e) =>
-                      (e.currentTarget.style.backgroundColor =
-                        rowIndex % 2 === 0 ? "#fff" : "#fdfcfc")
+                      (e.currentTarget.style.backgroundColor = rowIndex % 2 === 0 ? "#fff" : "#fdfcfc")
                     }
                   >
                     {row.getVisibleCells().map((cell) => (
@@ -727,6 +1039,7 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
               </tbody>
             </table>
 
+            {/* Empty state */}
             {data.length === 0 && !loading && (
               <motion.div
                 initial={{ opacity: 0, y: 12 }}
@@ -766,6 +1079,43 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
                 </div>
               </motion.div>
             )}
+
+            {/* No results from filter */}
+            {data.length > 0 && table.getRowModel().rows.length === 0 && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  height: "40vh",
+                  gap: 12,
+                  textAlign: "center",
+                }}
+              >
+                <Search size={36} strokeWidth={1.5} style={{ color: "#ccc" }} />
+                <div>
+                  <p style={{ fontSize: 16, fontWeight: 600, color: "#1d1d1f", margin: "0 0 4px" }}>
+                    No results for "{globalFilter}"
+                  </p>
+                  <button
+                    onClick={() => setGlobalFilter("")}
+                    style={{
+                      fontSize: 13,
+                      color: "#007AFF",
+                      background: "none",
+                      border: "none",
+                      cursor: "pointer",
+                      fontFamily: "inherit",
+                    }}
+                  >
+                    Clear search
+                  </button>
+                </div>
+              </motion.div>
+            )}
           </div>
 
           {/* ── Footer ── */}
@@ -775,7 +1125,7 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
               alignItems: "center",
               justifyContent: "space-between",
               height: 44,
-              padding: "0 28px",
+              padding: "0 24px",
               borderTop: "1px solid #ebebeb",
               backgroundColor: "#fafafa",
               fontSize: 12,
@@ -783,32 +1133,25 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
               flexShrink: 0,
             }}
           >
-            <span>Showing {data.length} documents</span>
+            <span>
+              {globalFilter
+                ? `${table.getRowModel().rows.length} of ${data.length} documents`
+                : `${data.length} documents`}
+              {sorting.length > 0 && (
+                <span style={{ marginLeft: 8, color: "#007AFF" }}>
+                  · sorted by {sorting[0].id} ({sorting[0].desc ? "Z→A" : "A→Z"})
+                </span>
+              )}
+            </span>
             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
               <span>Page 1 of 1</span>
               <button
-                style={{
-                  display: "flex",
-                  padding: 4,
-                  border: "none",
-                  backgroundColor: "transparent",
-                  cursor: "pointer",
-                  color: "#bbb",
-                  borderRadius: 4,
-                }}
+                style={{ display: "flex", padding: 4, border: "none", backgroundColor: "transparent", cursor: "pointer", color: "#bbb", borderRadius: 4 }}
               >
                 <ChevronLeft size={15} />
               </button>
               <button
-                style={{
-                  display: "flex",
-                  padding: 4,
-                  border: "none",
-                  backgroundColor: "transparent",
-                  cursor: "pointer",
-                  color: "#bbb",
-                  borderRadius: 4,
-                }}
+                style={{ display: "flex", padding: 4, border: "none", backgroundColor: "transparent", cursor: "pointer", color: "#bbb", borderRadius: 4 }}
               >
                 <ChevronRight size={15} />
               </button>

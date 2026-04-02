@@ -10,6 +10,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 export default function DashboardPage() {
   const router = useRouter();
   const [collections, setCollections] = useState<string[]>([]);
+  const [stats, setStats] = useState<Record<string, { fieldCount: number }>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -27,6 +28,21 @@ export default function DashboardPage() {
       }
     }
     fetchCollections();
+
+    // Stats load in background — non-blocking, cached in sessionStorage
+    async function fetchStats() {
+      const cached = sessionStorage.getItem("collection-stats");
+      if (cached) { try { setStats(JSON.parse(cached)); return; } catch {} }
+      try {
+        const res = await fetch("/api/collections/stats");
+        const data = await res.json();
+        if (data.stats) {
+          setStats(data.stats);
+          sessionStorage.setItem("collection-stats", JSON.stringify(data.stats));
+        }
+      } catch {}
+    }
+    fetchStats();
   }, []);
 
   if (loading) {
@@ -149,7 +165,9 @@ export default function DashboardPage() {
                   {col}
                 </h3>
                 <p className="text-[13px] font-medium" style={{ color: "var(--text-secondary)" }}>
-                  Dynamic Schema • NoSQL Collection
+                  {stats[col]
+                    ? `~${stats[col].fieldCount} fields · NoSQL Collection`
+                    : "Dynamic Schema · NoSQL Collection"}
                 </p>
               </div>
 
