@@ -38,7 +38,7 @@
 
 /* ─── Dark Mode Tokens ───────────────────────────────────────────────────── */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --accent: #0a84ff;
     --accent-hover: #409cff;
     --background: #000000;
@@ -54,6 +54,42 @@
     --border-subtle-solid: rgba(255, 255, 255, 0.08);
     --glass: rgba(0, 0, 0, 0.65);
   }
+}
+
+/* Manual dark override: set data-theme="dark" on <html> */
+[data-theme="dark"] {
+  --accent: #0a84ff;
+  --accent-hover: #409cff;
+  --background: #000000;
+  --surface-primary: #1c1c1e;
+  --surface-secondary: #111111;
+  --surface-tertiary: #2c2c2e;
+  --foreground: #f5f5f7;
+  --text-primary: #f5f5f7;
+  --text-secondary: #aeaeb2;
+  --text-tertiary: #636366;
+  --border: rgba(255, 255, 255, 0.1);
+  --border-default: rgba(255, 255, 255, 0.12);
+  --border-subtle-solid: rgba(255, 255, 255, 0.08);
+  --glass: rgba(0, 0, 0, 0.65);
+}
+
+/* Manual light override: set data-theme="light" on <html> to force light */
+[data-theme="light"] {
+  --accent: #007aff;
+  --accent-hover: #006ee6;
+  --background: #fbfbfd;
+  --surface-primary: #ffffff;
+  --surface-secondary: #f8f9fb;
+  --surface-tertiary: #f5f5f5;
+  --foreground: #1d1d1f;
+  --text-primary: #1d1d1f;
+  --text-secondary: #6b7280;
+  --text-tertiary: #9ca3af;
+  --border: rgba(0, 0, 0, 0.05);
+  --border-default: #e5e7eb;
+  --border-subtle-solid: #ebebeb;
+  --glass: rgba(255, 255, 255, 0.65);
 }
 
 /* ─── Tailwind Theme Bridge ──────────────────────────────────────────────── */

@@ -10,6 +10,7 @@ import {
   createColumnHelper,
   type SortingState,
   type ColumnFiltersState,
+  type ColumnSizingState,
 } from "@tanstack/react-table";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -423,10 +424,16 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
   const [error, setError] = useState<string | null>(null);
   const [activeJson, setActiveJson] = useState<{ data: any; label: string } | null>(null);
 
-  // ── Sort, Filter, Undo ──
+  // ── Sort, Filter, Undo, Column sizing ──
   const [sorting, setSorting] = useState<SortingState>([]);
   const [globalFilter, setGlobalFilter] = useState("");
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
+  const [columnSizing, setColumnSizing] = useState<ColumnSizingState>(() => {
+    try {
+      const stored = localStorage.getItem(`col-sizing-${collectionId}`);
+      return stored ? JSON.parse(stored) : {};
+    } catch { return {}; }
+  });
 
   // ── Export dropdown ──
   const [showExport, setShowExport] = useState(false);
@@ -638,13 +645,22 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
   const table = useReactTable({
     data,
     columns,
-    state: { sorting, globalFilter },
+    columnResizeMode: "onChange",
+    state: { sorting, globalFilter, columnSizing },
     onSortingChange: setSorting,
     onGlobalFilterChange: setGlobalFilter,
+    onColumnSizingChange: (updater) => {
+      setColumnSizing((old) => {
+        const next = typeof updater === "function" ? updater(old) : updater;
+        try { localStorage.setItem(`col-sizing-${collectionId}`, JSON.stringify(next)); } catch {}
+        return next;
+      });
+    },
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
     enableSorting: true,
+    enableColumnResizing: true,
     globalFilterFn: "includesString",
   });
 
@@ -984,6 +1000,9 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
                             cursor: canSort ? "pointer" : "default",
                             userSelect: "none",
                             transition: "color 0.15s",
+                            width: header.getSize(),
+                            minWidth: 80,
+                            boxSizing: "border-box",
                           }}
                         >
                           <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
@@ -1000,6 +1019,36 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
                               </span>
                             )}
                           </div>
+                          {/* Column resize handle */}
+                          {header.column.getCanResize() && (
+                            <div
+                              onMouseDown={header.getResizeHandler()}
+                              onTouchStart={header.getResizeHandler()}
+                              onClick={(e) => e.stopPropagation()}
+                              style={{
+                                position: "absolute",
+                                right: 0,
+                                top: 0,
+                                height: "100%",
+                                width: 6,
+                                cursor: "col-resize",
+                                userSelect: "none",
+                                touchAction: "none",
+                                zIndex: 20,
+                                backgroundColor: header.column.getIsResizing()
+                                  ? "rgba(0,122,255,0.5)"
+                                  : "transparent",
+                                transition: "background-color 0.1s",
+                              }}
+                              onMouseEnter={(e) =>
+                                (e.currentTarget.style.backgroundColor = "rgba(0,122,255,0.3)")
+                              }
+                              onMouseLeave={(e) => {
+                                if (!header.column.getIsResizing())
+                                  e.currentTarget.style.backgroundColor = "transparent";
+                              }}
+                            />
+                          )}
                         </th>
                       );
                     })}
@@ -1016,9 +1065,40 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
                       (e.currentTarget.style.backgroundColor = rowIndex % 2 === 0 ? "#fff" : "#fdfcfc")
                     }
                   >
-                    {row.getVisibleCells().map((cell) => (
+                    {row.getVisibleCells().map((cell, cellIndex) => (
                       <td
                         key={cell.id}
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          const allRows = table.getRowModel().rows;
+                          const allCells = row.getVisibleCells();
+                          if (e.key === "Enter" || e.key === "F2") {
+                            // Trigger edit mode: simulate double click on the cell content
+                            const inner = e.currentTarget.querySelector<HTMLElement>("[ondblclick], input");
+                            if (inner) {
+                              const evt = new MouseEvent("dblclick", { bubbles: true });
+                              inner.dispatchEvent(evt);
+                            }
+                          } else if (e.key === "ArrowDown" && rowIndex < allRows.length - 1) {
+                            e.preventDefault();
+                            const nextRow = e.currentTarget.parentElement?.nextElementSibling;
+                            const nextCells = nextRow?.querySelectorAll("td");
+                            nextCells?.[cellIndex]?.focus();
+                          } else if (e.key === "ArrowUp" && rowIndex > 0) {
+                            e.preventDefault();
+                            const prevRow = e.currentTarget.parentElement?.previousElementSibling;
+                            const prevCells = prevRow?.querySelectorAll("td");
+                            prevCells?.[cellIndex]?.focus();
+                          } else if (e.key === "ArrowRight" && cellIndex < allCells.length - 1) {
+                            e.preventDefault();
+                            const next = e.currentTarget.nextElementSibling as HTMLElement;
+                            next?.focus();
+                          } else if (e.key === "ArrowLeft" && cellIndex > 0) {
+                            e.preventDefault();
+                            const prev = e.currentTarget.previousElementSibling as HTMLElement;
+                            prev?.focus();
+                          }
+                        }}
                         style={{
                           padding: "0 20px",
                           height: 52,
@@ -1029,7 +1109,10 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
                           verticalAlign: "middle",
                           maxWidth: 320,
                           overflow: "hidden",
+                          outline: "none",
                         }}
+                        onFocus={(e) => (e.currentTarget.style.boxShadow = "inset 0 0 0 2px rgba(0,122,255,0.4)")}
+                        onBlur={(e) => (e.currentTarget.style.boxShadow = "none")}
                       >
                         {flexRender(cell.column.columnDef.cell, cell.getContext())}
                       </td>

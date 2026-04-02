@@ -3,7 +3,7 @@
 import React, { useState, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useRouter } from "next/navigation";
-import { Upload, FileJson, ArrowRight, ShieldCheck, Database, Zap, Loader2 } from "lucide-react";
+import { Upload, FileJson, ArrowRight, ShieldCheck, Database, Zap, Loader2, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/cn";
 
 export default function ConnectView() {
@@ -13,6 +13,7 @@ export default function ConnectView() {
   const [isConnecting, setIsConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [accordionOpen, setAccordionOpen] = useState(false);
 
   // Required fields for a valid Firebase Service Account JSON.
   const REQUIRED_FIELDS = ["type", "project_id", "private_key", "client_email"];
@@ -255,6 +256,116 @@ export default function ConnectView() {
           ))}
         </motion.div>
       </motion.div>
+
+      {/* Onboarding accordion */}
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ delay: 0.8 }}
+        style={{ width: "100%", maxWidth: 480, marginTop: 8 }}
+      >
+        <button
+          onClick={() => setAccordionOpen((v) => !v)}
+          style={{
+            width: "100%",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "12px 18px",
+            borderRadius: 14,
+            border: "1px solid rgba(255,255,255,0.1)",
+            background: "rgba(255,255,255,0.04)",
+            color: "rgba(255,255,255,0.7)",
+            fontSize: 13,
+            fontWeight: 600,
+            cursor: "pointer",
+            fontFamily: "inherit",
+          }}
+        >
+          <span>❓ How do I get a Service Account JSON?</span>
+          <motion.span
+            animate={{ rotate: accordionOpen ? 180 : 0 }}
+            transition={{ type: "spring", stiffness: 300, damping: 25 }}
+            style={{ display: "flex" }}
+          >
+            <ChevronDown size={15} />
+          </motion.span>
+        </button>
+
+        <AnimatePresence>
+          {accordionOpen && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ type: "spring", stiffness: 280, damping: 28 }}
+              style={{ overflow: "hidden" }}
+            >
+              <div
+                style={{
+                  marginTop: 8,
+                  padding: "18px 20px",
+                  borderRadius: 14,
+                  border: "1px solid rgba(255,255,255,0.08)",
+                  background: "rgba(255,255,255,0.03)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 12,
+                }}
+              >
+                {[
+                  { n: 1, text: "Open the Firebase Console and select your project." },
+                  { n: 2, text: "Go to Project Settings (gear icon) → Service accounts tab." },
+                  { n: 3, text: 'Click "Generate new private key" → Confirm in the dialog.' },
+                  { n: 4, text: "A .json file downloads automatically — drop it in the box above." },
+                ].map(({ n, text }) => (
+                  <div key={n} style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+                    <span
+                      style={{
+                        flexShrink: 0,
+                        width: 20,
+                        height: 20,
+                        borderRadius: "50%",
+                        backgroundColor: "rgba(0,122,255,0.25)",
+                        color: "#60a5fa",
+                        fontSize: 11,
+                        fontWeight: 700,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        marginTop: 1,
+                      }}
+                    >
+                      {n}
+                    </span>
+                    <span style={{ fontSize: 13, color: "rgba(255,255,255,0.6)", lineHeight: 1.6 }}>
+                      {text}
+                    </span>
+                  </div>
+                ))}
+                <a
+                  href="https://console.firebase.google.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    marginTop: 4,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 5,
+                    fontSize: 13,
+                    fontWeight: 600,
+                    color: "#60a5fa",
+                    textDecoration: "none",
+                  }}
+                >
+                  Open Firebase Console →
+                </a>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </motion.div>
+
 
       {/* Footer minimal */}
       <motion.footer 
