@@ -273,9 +273,9 @@ export default function ConnectView() {
             justifyContent: "space-between",
             padding: "12px 18px",
             borderRadius: 14,
-            border: "1px solid rgba(255,255,255,0.1)",
-            background: "rgba(255,255,255,0.04)",
-            color: "rgba(255,255,255,0.7)",
+            border: "1px solid var(--border)",
+            background: "var(--surface-secondary)",
+            color: "var(--text-secondary)",
             fontSize: 13,
             fontWeight: 600,
             cursor: "pointer",
@@ -306,8 +306,8 @@ export default function ConnectView() {
                   marginTop: 8,
                   padding: "18px 20px",
                   borderRadius: 14,
-                  border: "1px solid rgba(255,255,255,0.08)",
-                  background: "rgba(255,255,255,0.03)",
+                  border: "1px solid var(--border-subtle-solid)",
+                  background: "var(--surface-tertiary)",
                   display: "flex",
                   flexDirection: "column",
                   gap: 12,
@@ -326,19 +326,20 @@ export default function ConnectView() {
                         width: 20,
                         height: 20,
                         borderRadius: "50%",
-                        backgroundColor: "rgba(0,122,255,0.25)",
-                        color: "#60a5fa",
+                        backgroundColor: "var(--accent)",
+                        color: "#fff",
                         fontSize: 11,
                         fontWeight: 700,
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "center",
                         marginTop: 1,
+                        opacity: 0.8,
                       }}
                     >
                       {n}
                     </span>
-                    <span style={{ fontSize: 13, color: "rgba(255,255,255,0.6)", lineHeight: 1.6 }}>
+                    <span style={{ fontSize: 13, color: "var(--text-primary)", opacity: 0.7, lineHeight: 1.6 }}>
                       {text}
                     </span>
                   </div>
@@ -354,7 +355,7 @@ export default function ConnectView() {
                     gap: 5,
                     fontSize: 13,
                     fontWeight: 600,
-                    color: "#60a5fa",
+                    color: "var(--accent)",
                     textDecoration: "none",
                   }}
                 >

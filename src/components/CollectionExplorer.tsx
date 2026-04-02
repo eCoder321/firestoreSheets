@@ -313,8 +313,16 @@ const EditableCell = ({
         }
         onBlur={onBlur}
         onKeyDown={(e) => {
-          if (e.key === "Enter") onBlur();
-          if (e.key === "Escape") { setValue(initialValue); setIsEditing(false); }
+          const parentCell = e.currentTarget.closest("td") as HTMLElement;
+          if (e.key === "Enter") {
+            onBlur();
+            setTimeout(() => parentCell?.focus(), 0);
+          }
+          if (e.key === "Escape") { 
+            setValue(initialValue); 
+            setIsEditing(false); 
+            setTimeout(() => parentCell?.focus(), 0);
+          }
         }}
         style={{
           width: "100%",
@@ -336,6 +344,7 @@ const EditableCell = ({
   return (
     <div
       onDoubleClick={() => setIsEditing(true)}
+      data-edit-trigger="true"
       style={{
         width: "100%",
         height: "100%",
@@ -970,7 +979,12 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
 
           {/* ── Table scroll area ── */}
           <div style={{ flex: 1, overflow: "auto", minHeight: 0 }}>
-            <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0 }}>
+            <table style={{ 
+              width: "100%", 
+              borderCollapse: "separate", 
+              borderSpacing: 0,
+              tableLayout: "fixed" 
+            }}>
               <thead>
                 {table.getHeaderGroups().map((headerGroup) => (
                   <tr key={headerGroup.id}>
@@ -1070,14 +1084,24 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
                         key={cell.id}
                         tabIndex={0}
                         onKeyDown={(e) => {
+                          const targetTag = (e.target as HTMLElement).tagName.toLowerCase();
+                          if (["input", "textarea", "select"].includes(targetTag)) {
+                            return; // Do not process cell navigation if interacting with an input
+                          }
+                          
                           const allRows = table.getRowModel().rows;
                           const allCells = row.getVisibleCells();
                           if (e.key === "Enter" || e.key === "F2") {
-                            // Trigger edit mode: simulate double click on the cell content
-                            const inner = e.currentTarget.querySelector<HTMLElement>("[ondblclick], input");
-                            if (inner) {
-                              const evt = new MouseEvent("dblclick", { bubbles: true });
-                              inner.dispatchEvent(evt);
+                            // Trigger edit mode: simulate double click on the cell trigger
+                            const trigger = e.currentTarget.querySelector<HTMLElement>("[data-edit-trigger='true']");
+                            if (trigger) {
+                              const evt = new MouseEvent("dblclick", { bubbles: true, cancelable: true });
+                              trigger.dispatchEvent(evt);
+                            } else {
+                              // Fallback if EditableCell isn't using the trigger (e.g., boolean toggle)
+                              const interactive = e.currentTarget.querySelector<HTMLElement>("button, input");
+                              interactive?.focus();
+                              interactive?.click();
                             }
                           } else if (e.key === "ArrowDown" && rowIndex < allRows.length - 1) {
                             e.preventDefault();
