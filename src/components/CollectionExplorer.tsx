@@ -11,7 +11,24 @@ import {
   type SortingState,
   type ColumnFiltersState,
   type ColumnSizingState,
+  type ColumnOrderState,
+  type VisibilityState,
 } from "@tanstack/react-table";
+import {
+  DndContext,
+  closestCenter,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  horizontalListSortingStrategy,
+  useSortable,
+  arrayMove,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ArrowLeft,
@@ -33,9 +50,15 @@ import {
   Undo2,
   ToggleLeft,
   ToggleRight,
+  SlidersHorizontal,
+  Layers,
+  CheckSquare,
+  Square,
 } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/lib/cn";
+import FilterDrawer, { type ActiveFilter } from "./FilterDrawer";
+import SchemaPanel from "./SchemaPanel";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -426,6 +449,7 @@ function downloadFile(content: string, filename: string, mimeType: string) {
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 export default function CollectionExplorer({ collectionId }: CollectionExplorerProps) {
+  // ── Core data ──
   const [data, setData] = useState<any[]>([]);
   const [schema, setSchema] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -433,9 +457,27 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
   const [error, setError] = useState<string | null>(null);
   const [activeJson, setActiveJson] = useState<{ data: any; label: string } | null>(null);
 
-  // ── Sort, Filter, Undo, Column sizing ──
+  // ── Infinite scroll ──
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+
+  // ── Bulk selection ──
+  const [selectedRows, setSelectedRows] = useState<Set<string>>(new Set());
+  const [lastSelectedIndex, setLastSelectedIndex] = useState<number | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+
+  // ── Panels ──
+  const [showFilterDrawer, setShowFilterDrawer] = useState(false);
+  const [showSchemaPanel, setShowSchemaPanel] = useState(false);
+  const [activeFilters, setActiveFilters] = useState<ActiveFilter[]>([]);
+
+  // ── Sort, Filter, Undo, Column sizing, Column order ──
   const [sorting, setSorting] = useState<SortingState>([]);
   const [globalFilter, setGlobalFilter] = useState("");
+  const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [columnSizing, setColumnSizing] = useState<ColumnSizingState>(() => {
     try {
@@ -443,10 +485,21 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
       return stored ? JSON.parse(stored) : {};
     } catch { return {}; }
   });
+  const [columnOrder, setColumnOrder] = useState<ColumnOrderState>(() => {
+    try {
+      const stored = localStorage.getItem(`col-order-${collectionId}`);
+      return stored ? JSON.parse(stored) : [];
+    } catch { return []; }
+  });
 
   // ── Export dropdown ──
   const [showExport, setShowExport] = useState(false);
   const exportRef = useRef<HTMLDivElement>(null);
+
+  // DnD sensors for column reordering
+  const dndSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } })
+  );
 
   // Close export dropdown on outside click
   useEffect(() => {
@@ -459,6 +512,7 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
+  // ── Fetch first page ──
   const fetchData = async () => {
     try {
       const res = await fetch(`/api/documents/${collectionId}`);
@@ -466,12 +520,39 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
       if (result.error) throw new Error(result.error);
       setData(result.documents || []);
       setSchema(result.schema || []);
+      setNextCursor(result.nextCursor ?? null);
+      setHasMore(result.hasMore ?? false);
     } catch (err: any) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
   };
+
+  // ── Fetch next page and APPEND ──
+  const fetchMore = useCallback(async () => {
+    if (!hasMore || isLoadingMore || !nextCursor) return;
+    setIsLoadingMore(true);
+    try {
+      const res = await fetch(`/api/documents/${collectionId}?cursor=${nextCursor}`);
+      const result = await res.json();
+      if (result.error) throw new Error(result.error);
+      setData((prev) => [...prev, ...(result.documents || [])]);
+      // Merge new schema keys dynamically
+      setSchema((prev) => {
+        const existing = new Set(prev);
+        const incoming: string[] = result.schema || [];
+        const merged = [...prev, ...incoming.filter((k) => !existing.has(k))];
+        return merged;
+      });
+      setNextCursor(result.nextCursor ?? null);
+      setHasMore(result.hasMore ?? false);
+    } catch (err: any) {
+      console.error("fetchMore error:", err);
+    } finally {
+      setIsLoadingMore(false);
+    }
+  }, [collectionId, hasMore, isLoadingMore, nextCursor]);
 
   useEffect(() => {
     fetchData();
@@ -500,6 +581,68 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [undoStack, collectionId]);
+
+  // ── IntersectionObserver: infinite scroll sentinel ──
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    if (!sentinel) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && hasMore && !isLoadingMore) {
+          fetchMore();
+        }
+      },
+      { threshold: 0.1 }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, isLoadingMore, fetchMore]);
+
+  // ── Apply active filters to columnFilters state ──
+  useEffect(() => {
+    const newFilters: ColumnFiltersState = activeFilters
+      .filter((f) => f.condition === "isEmpty" || f.value.trim() !== "")
+      .map((f) => ({ id: f.columnId, value: { condition: f.condition, value: f.value } }));
+    setColumnFilters(newFilters);
+  }, [activeFilters]);
+
+  // ── Bulk delete handler ──
+  const handleBulkDelete = async () => {
+    const ids = Array.from(selectedRows);
+    setIsDeleting(true);
+    try {
+      const res = await fetch(`/api/documents/${collectionId}/bulk`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids }),
+      });
+      const result = await res.json();
+      if (result.error) throw new Error(result.error);
+      setData((prev) => prev.filter((d) => !selectedRows.has(d.id)));
+      setSelectedRows(new Set());
+    } catch (err: any) {
+      alert(err.message ?? "Bulk delete failed");
+    } finally {
+      setIsDeleting(false);
+      setShowDeleteConfirm(false);
+    }
+  };
+
+  // ── Column reorder handler ──
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    setColumnOrder((currentOrder) => {
+      // If columnOrder is empty, initialize from current column ids
+      const ids = currentOrder.length > 0 ? currentOrder : table.getAllLeafColumns().map((c) => c.id);
+      const oldIndex = ids.indexOf(String(active.id));
+      const newIndex = ids.indexOf(String(over.id));
+      if (oldIndex === -1 || newIndex === -1) return currentOrder;
+      const newOrder = arrayMove(ids, oldIndex, newIndex);
+      try { localStorage.setItem(`col-order-${collectionId}`, JSON.stringify(newOrder)); } catch {}
+      return newOrder;
+    });
+  };
 
   const handleAddDocument = async () => {
     setIsCreating(true);
@@ -648,16 +791,74 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
       }),
     ];
 
-    return [...baseColumns, ...dynamicColumns, ...actionColumn];
-  }, [schema, collectionId, fieldTypes, updateData]);
+    const checkboxColumn = [
+      columnHelper.display({
+        id: "_select",
+        header: () => {
+          const allIds = data.map((d) => d.id);
+          const allSelected = allIds.length > 0 && allIds.every((id) => selectedRows.has(id));
+          return (
+            <button
+              onClick={() => {
+                if (allSelected) setSelectedRows(new Set());
+                else setSelectedRows(new Set(allIds));
+              }}
+              style={{ background: "none", border: "none", cursor: "pointer", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", color: allSelected ? "var(--accent)" : "var(--text-tertiary)" }}
+            >
+              {allSelected ? <CheckSquare size={16} /> : <Square size={16} />}
+            </button>
+          );
+        },
+        cell: (info) => {
+          const id = info.row.original.id;
+          const isSelected = selectedRows.has(id);
+          const rowIndex = info.row.index;
+          return (
+            <button
+              onClick={(e) => {
+                if (e.shiftKey && lastSelectedIndex !== null) {
+                  const rows = table.getRowModel().rows;
+                  const [lo, hi] = [Math.min(lastSelectedIndex, rowIndex), Math.max(lastSelectedIndex, rowIndex)];
+                  const newSet = new Set(selectedRows);
+                  for (let i = lo; i <= hi; i++) newSet.add(rows[i].original.id);
+                  setSelectedRows(newSet);
+                } else {
+                  const newSet = new Set(selectedRows);
+                  if (isSelected) newSet.delete(id); else newSet.add(id);
+                  setSelectedRows(newSet);
+                  setLastSelectedIndex(rowIndex);
+                }
+              }}
+              style={{ background: "none", border: "none", cursor: "pointer", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", color: isSelected ? "var(--accent)" : "var(--text-tertiary)" }}
+            >
+              {isSelected ? <CheckSquare size={15} /> : <Square size={15} />}
+            </button>
+          );
+        },
+        enableSorting: false,
+        size: 44,
+        enableResizing: false,
+      }),
+    ];
+
+    return [...checkboxColumn, ...baseColumns, ...dynamicColumns, ...actionColumn];
+  }, [schema, collectionId, fieldTypes, updateData, data, selectedRows, lastSelectedIndex]);
 
   const table = useReactTable({
     data,
     columns,
     columnResizeMode: "onChange",
-    state: { sorting, globalFilter, columnSizing },
+    state: { sorting, globalFilter, columnSizing, columnFilters, columnOrder },
     onSortingChange: setSorting,
     onGlobalFilterChange: setGlobalFilter,
+    onColumnFiltersChange: setColumnFilters,
+    onColumnOrderChange: (updater) => {
+      setColumnOrder((old) => {
+        const next = typeof updater === "function" ? updater(old) : updater;
+        try { localStorage.setItem(`col-order-${collectionId}`, JSON.stringify(next)); } catch {}
+        return next;
+      });
+    },
     onColumnSizingChange: (updater) => {
       setColumnSizing((old) => {
         const next = typeof updater === "function" ? updater(old) : updater;
@@ -671,7 +872,29 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
     enableSorting: true,
     enableColumnResizing: true,
     globalFilterFn: "includesString",
+    filterFns: {
+      advancedFilter: (row, columnId, filterValue) => {
+        const cell = row.getValue(columnId);
+        const { condition, value } = filterValue as { condition: string; value: string };
+        const cellStr = cell !== null && cell !== undefined ? String(cell).toLowerCase() : "";
+        const val = value.toLowerCase();
+        if (condition === "isEmpty") return cellStr === "";
+        if (condition === "equals") return cellStr === val;
+        if (condition === "contains") return cellStr.includes(val);
+        if (condition === "startsWith") return cellStr.startsWith(val);
+        if (condition === "greaterThan") return parseFloat(cellStr) > parseFloat(val);
+        if (condition === "lessThan") return parseFloat(cellStr) < parseFloat(val);
+        return true;
+      },
+    },
   });
+
+  // Sync columnOrder when schema changes and order is empty
+  useEffect(() => {
+    if (columnOrder.length === 0 && table.getAllLeafColumns().length > 0) {
+      // Don't force-set; let TanStack default order be used
+    }
+  }, [schema]);
 
   // Visible rows after filter & sort (for export)
   const visibleRows = table.getRowModel().rows.map((r) => r.original);
@@ -875,24 +1098,44 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
                 </button>
               )}
 
+              {/* Schema */}
+              <button
+                title="Field Manager"
+                onClick={() => setShowSchemaPanel(true)}
+                style={{
+                  display: "flex", alignItems: "center", gap: 5, height: 34, padding: "0 10px",
+                  borderRadius: 9, border: "1px solid #e8e8e8", backgroundColor: "#f5f5f5",
+                  color: "#555", fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit",
+                }}
+              >
+                <Layers size={14} />
+                <span>Schema</span>
+              </button>
+
+              {/* Filter */}
+              <button
+                title="Filter columns"
+                onClick={() => setShowFilterDrawer(true)}
+                style={{
+                  display: "flex", alignItems: "center", gap: 5, height: 34, padding: "0 10px",
+                  borderRadius: 9, border: activeFilters.length > 0 ? "1px solid var(--accent)" : "1px solid #e8e8e8",
+                  backgroundColor: activeFilters.length > 0 ? "rgba(0,122,255,0.08)" : "#f5f5f5",
+                  color: activeFilters.length > 0 ? "var(--accent)" : "#555",
+                  fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit",
+                }}
+              >
+                <SlidersHorizontal size={14} />
+                <span>Filter{activeFilters.length > 0 ? ` (${activeFilters.length})` : ""}</span>
+              </button>
+
               {/* Export */}
               <div style={{ position: "relative" }} ref={exportRef}>
                 <button
                   onClick={() => setShowExport((v) => !v)}
                   style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 5,
-                    height: 34,
-                    padding: "0 12px",
-                    borderRadius: 9,
-                    border: "1px solid #e8e8e8",
-                    backgroundColor: "#f5f5f5",
-                    color: "#555",
-                    fontSize: 13,
-                    fontWeight: 500,
-                    cursor: "pointer",
-                    fontFamily: "inherit",
+                    display: "flex", alignItems: "center", gap: 5, height: 34, padding: "0 12px",
+                    borderRadius: 9, border: "1px solid #e8e8e8", backgroundColor: "#f5f5f5",
+                    color: "#555", fontSize: 13, fontWeight: 500, cursor: "pointer", fontFamily: "inherit",
                   }}
                 >
                   <Download size={14} />
@@ -906,15 +1149,10 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
                       exit={{ opacity: 0, y: -6, scale: 0.97 }}
                       transition={{ type: "spring", stiffness: 500, damping: 30 }}
                       style={{
-                        position: "absolute",
-                        top: "calc(100% + 6px)",
-                        right: 0,
-                        zIndex: 30,
-                        backgroundColor: "#fff",
-                        borderRadius: 12,
+                        position: "absolute", top: "calc(100% + 6px)", right: 0, zIndex: 30,
+                        backgroundColor: "#fff", borderRadius: 12,
                         boxShadow: "0 8px 24px rgba(0,0,0,0.1), 0 0 0 1px rgba(0,0,0,0.06)",
-                        overflow: "hidden",
-                        minWidth: 140,
+                        overflow: "hidden", minWidth: 140,
                       }}
                     >
                       {[
@@ -925,17 +1163,9 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
                           key={label}
                           onClick={() => { action(); setShowExport(false); }}
                           style={{
-                            display: "block",
-                            width: "100%",
-                            padding: "10px 16px",
-                            textAlign: "left",
-                            border: "none",
-                            backgroundColor: "transparent",
-                            fontSize: 13,
-                            fontWeight: 500,
-                            color: "#1d1d1f",
-                            cursor: "pointer",
-                            fontFamily: "inherit",
+                            display: "block", width: "100%", padding: "10px 16px", textAlign: "left",
+                            border: "none", backgroundColor: "transparent", fontSize: 13,
+                            fontWeight: 500, color: "#1d1d1f", cursor: "pointer", fontFamily: "inherit",
                           }}
                           onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = "#f5f5f5")}
                           onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "transparent")}
@@ -953,22 +1183,11 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
                 disabled={isCreating}
                 onClick={handleAddDocument}
                 style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 6,
-                  paddingLeft: 14,
-                  paddingRight: 14,
-                  height: 34,
-                  backgroundColor: "#1d1d1f",
-                  color: "#fff",
-                  border: "none",
-                  borderRadius: 9,
-                  fontSize: 13,
-                  fontWeight: 600,
+                  display: "flex", alignItems: "center", gap: 6, paddingLeft: 14, paddingRight: 14,
+                  height: 34, backgroundColor: "#1d1d1f", color: "#fff", border: "none",
+                  borderRadius: 9, fontSize: 13, fontWeight: 600,
                   cursor: isCreating ? "not-allowed" : "pointer",
-                  opacity: isCreating ? 0.55 : 1,
-                  flexShrink: 0,
-                  fontFamily: "inherit",
+                  opacity: isCreating ? 0.55 : 1, flexShrink: 0, fontFamily: "inherit",
                 }}
               >
                 <Plus size={14} />
@@ -1225,47 +1444,147 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
             )}
           </div>
 
-          {/* ── Footer ── */}
+          {/* ── Footer with infinite scroll sentinel ── */}
           <footer
             style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              height: 44,
-              padding: "0 24px",
-              borderTop: "1px solid #ebebeb",
-              backgroundColor: "#fafafa",
-              fontSize: 12,
-              color: "#aaa",
-              flexShrink: 0,
+              display: "flex", alignItems: "center", justifyContent: "space-between",
+              minHeight: 44, padding: "8px 24px", borderTop: "1px solid #ebebeb",
+              backgroundColor: "#fafafa", fontSize: 12, color: "#aaa", flexShrink: 0,
+              flexWrap: "wrap", gap: 4,
             }}
           >
             <span>
               {globalFilter
-                ? `${table.getRowModel().rows.length} of ${data.length} documents`
-                : `${data.length} documents`}
+                ? `${table.getRowModel().rows.length} of ${data.length} loaded`
+                : `${data.length} documents loaded`}
+              {hasMore && <span style={{ marginLeft: 6, color: "#007AFF" }}>· scroll for more</span>}
               {sorting.length > 0 && (
                 <span style={{ marginLeft: 8, color: "#007AFF" }}>
                   · sorted by {sorting[0].id} ({sorting[0].desc ? "Z→A" : "A→Z"})
                 </span>
               )}
             </span>
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <span>Page 1 of 1</span>
-              <button
-                style={{ display: "flex", padding: 4, border: "none", backgroundColor: "transparent", cursor: "pointer", color: "#bbb", borderRadius: 4 }}
-              >
-                <ChevronLeft size={15} />
-              </button>
-              <button
-                style={{ display: "flex", padding: 4, border: "none", backgroundColor: "transparent", cursor: "pointer", color: "#bbb", borderRadius: 4 }}
-              >
-                <ChevronRight size={15} />
-              </button>
-            </div>
+            <span style={{ fontSize: 11 }}>
+              {hasMore ? "Loading more on scroll…" : data.length > 0 ? "All documents loaded" : ""}
+            </span>
           </footer>
+
+          {/* Infinite scroll sentinel */}
+          <div ref={sentinelRef} style={{ height: 1, flexShrink: 0 }} />
+          {isLoadingMore && (
+            <div style={{ display: "flex", justifyContent: "center", alignItems: "center", height: 40, gap: 10, flexShrink: 0, color: "var(--text-tertiary)", fontSize: 12 }}>
+              <motion.div animate={{ rotate: 360 }} transition={{ repeat: Infinity, duration: 0.8, ease: "linear" }}
+                style={{ width: 14, height: 14, border: "2px solid var(--border-default)", borderTopColor: "var(--accent)", borderRadius: "50%" }}
+              />
+              Loading more…
+            </div>
+          )}
         </div>
       </div>
+
+      {/* ── Floating Bulk Action Bar ── */}
+      <AnimatePresence>
+        {selectedRows.size > 0 && (
+          <motion.div
+            initial={{ y: 80, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={{ y: 80, opacity: 0 }}
+            transition={{ type: "spring", stiffness: 380, damping: 30 }}
+            style={{
+              position: "fixed", bottom: 28, left: "50%", transform: "translateX(-50%)",
+              backgroundColor: "#1d1d1f", borderRadius: 16, padding: "10px 20px",
+              display: "flex", alignItems: "center", gap: 16,
+              boxShadow: "0 8px 32px rgba(0,0,0,0.3)", zIndex: 60,
+              backdropFilter: "blur(12px)",
+            }}
+          >
+            <span style={{ fontSize: 13, fontWeight: 600, color: "#fff" }}>
+              {selectedRows.size} selected
+            </span>
+            <div style={{ width: 1, height: 20, backgroundColor: "rgba(255,255,255,0.2)" }} />
+            <button
+              onClick={() => {
+                const rows = table.getRowModel().rows.map((r) => r.original).filter((r) => selectedRows.has(r.id));
+                exportAsCSV(rows, schema, collectionId);
+              }}
+              style={{
+                display: "flex", alignItems: "center", gap: 5, height: 32, padding: "0 12px",
+                borderRadius: 9, border: "1px solid rgba(255,255,255,0.2)", backgroundColor: "transparent",
+                color: "#fff", fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit",
+              }}
+            >
+              <Download size={13} /> Export CSV
+            </button>
+            <button
+              onClick={() => setShowDeleteConfirm(true)}
+              style={{
+                display: "flex", alignItems: "center", gap: 5, height: 32, padding: "0 12px",
+                borderRadius: 9, border: "none", backgroundColor: "#ef4444",
+                color: "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit",
+              }}
+            >
+              <Trash2 size={13} /> Delete {selectedRows.size}
+            </button>
+            <button
+              onClick={() => setSelectedRows(new Set())}
+              style={{
+                display: "flex", alignItems: "center", justifyContent: "center",
+                width: 28, height: 28, borderRadius: "50%", border: "none",
+                backgroundColor: "rgba(255,255,255,0.1)", color: "#fff", cursor: "pointer",
+              }}
+            >
+              <X size={13} />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ── Bulk Delete Confirm Modal ── */}
+      <AnimatePresence>
+        {showDeleteConfirm && (
+          <motion.div
+            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0,0,0,0.4)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 70 }}
+            onClick={() => setShowDeleteConfirm(false)}
+          >
+            <motion.div
+              initial={{ scale: 0.92, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.92, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                backgroundColor: "var(--surface-primary)", borderRadius: 18, padding: 28,
+                width: 380, boxShadow: "0 20px 60px rgba(0,0,0,0.3)",
+              }}
+            >
+              <div style={{ fontSize: 17, fontWeight: 700, color: "var(--text-primary)", marginBottom: 8 }}>
+                Delete {selectedRows.size} documents?
+              </div>
+              <p style={{ fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.6, marginBottom: 24 }}>
+                This will permanently delete {selectedRows.size} document{selectedRows.size !== 1 ? "s" : ""} from{" "}
+                <strong>{collectionId}</strong>. This action cannot be undone.
+              </p>
+              <div style={{ display: "flex", gap: 10 }}>
+                <button
+                  onClick={() => setShowDeleteConfirm(false)}
+                  style={{
+                    flex: 1, height: 38, borderRadius: 10, border: "1px solid var(--border-default)",
+                    backgroundColor: "transparent", color: "var(--text-secondary)", fontSize: 13,
+                    fontWeight: 600, cursor: "pointer", fontFamily: "inherit",
+                  }}
+                >Cancel</button>
+                <button
+                  onClick={handleBulkDelete}
+                  disabled={isDeleting}
+                  style={{
+                    flex: 2, height: 38, borderRadius: 10, border: "none", backgroundColor: "#ef4444",
+                    color: "#fff", fontSize: 13, fontWeight: 700,
+                    cursor: isDeleting ? "wait" : "pointer", fontFamily: "inherit",
+                  }}
+                >{isDeleting ? "Deleting…" : `Delete ${selectedRows.size} documents`}</button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* ── JSON Inspector Modal ── */}
       <JsonModal
@@ -1273,6 +1592,34 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
         onClose={() => setActiveJson(null)}
         data={activeJson?.data}
         title={activeJson?.label || "Data Inspector"}
+      />
+
+      {/* ── Filter Drawer ── */}
+      <FilterDrawer
+        isOpen={showFilterDrawer}
+        onClose={() => setShowFilterDrawer(false)}
+        columns={table.getAllLeafColumns()
+          .filter((c) => c.id !== "_select" && c.id !== "actions" && c.id !== "id")
+          .map((c) => ({ id: c.id, label: c.id }))}
+        filters={activeFilters}
+        onFiltersChange={setActiveFilters}
+      />
+
+      {/* ── Schema Panel ── */}
+      <SchemaPanel
+        isOpen={showSchemaPanel}
+        onClose={() => setShowSchemaPanel(false)}
+        collectionId={collectionId}
+        onFieldRenamed={(oldName, newName) => {
+          setSchema((s) => s.map((f) => (f === oldName ? newName : f)));
+          setData((d) => d.map((row) => {
+            if (oldName in row) {
+              const { [oldName]: val, ...rest } = row;
+              return { ...rest, [newName]: val };
+            }
+            return row;
+          }));
+        }}
       />
     </>
   );

@@ -17,24 +17,44 @@ export async function GET(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    const { searchParams } = new URL(request.url);
+    const cursorId = searchParams.get("cursor");
+    const limitParam = searchParams.get("limit");
+    const batchSize = Math.min(parseInt(limitParam ?? "50", 10) || 50, 500);
+
     const db = getFirestore(serviceAccount);
-    const snapshot = await db.collection(collectionId).limit(50).get();
+    let query = db.collection(collectionId).limit(batchSize);
+
+    // Apply cursor for pagination
+    if (cursorId) {
+      const cursorDoc = await db.collection(collectionId).doc(cursorId).get();
+      if (cursorDoc.exists) {
+        query = query.startAfter(cursorDoc);
+      }
+    }
+
+    const snapshot = await query.get();
 
     const documents: any[] = [];
     const schema = new Set<string>();
+    let lastDocId: string | null = null;
 
     snapshot.forEach((doc) => {
       const data = doc.data();
       documents.push({ id: doc.id, ...data });
-
-      // Build schema set from all keys present in all docs
       Object.keys(data).forEach((key) => schema.add(key));
+      lastDocId = doc.id;
     });
+
+    // If we got fewer docs than the batch size, there are no more pages
+    const hasMore = documents.length === batchSize;
 
     return NextResponse.json({
       documents,
       schema: Array.from(schema),
-      collectionId
+      collectionId,
+      nextCursor: hasMore ? lastDocId : null,
+      hasMore,
     });
   } catch (error) {
     console.error("Fetch Documents Error:", error);
