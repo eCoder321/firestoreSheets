@@ -54,6 +54,7 @@ import {
   Layers,
   CheckSquare,
   Square,
+  GripVertical,
 } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/lib/cn";
@@ -74,6 +75,120 @@ interface UndoEntry {
 }
 
 const columnHelper = createColumnHelper<any>();
+
+// ─── Draggable Header ────────────────────────────────────────────────────────
+
+const DraggableHeader = ({ header }: { header: any }) => {
+  const { attributes, isDragging, listeners, setNodeRef, transform } = useSortable({
+    id: header.column.id,
+  });
+
+  const style: React.CSSProperties = {
+    opacity: isDragging ? 0.8 : 1,
+    position: "relative",
+    transform: CSS.Translate.toString(transform),
+    transition: "width transform 0.2s ease-in-out",
+    zIndex: isDragging ? 100 : 10,
+    backgroundColor: isDragging ? "#fefefe" : "inherit",
+    boxShadow: isDragging ? "0 8px 24px rgba(0,0,0,0.12)" : "none",
+  };
+
+  const sorted = header.column.getIsSorted();
+  const canSort = header.column.getCanSort();
+  const isSystemCol = header.column.id === "_select" || header.column.id === "actions";
+
+  return (
+    <th
+      ref={setNodeRef}
+      style={{
+        ...style,
+        position: isSystemCol ? "sticky" : "relative", // System columns shouldn't scroll away
+        top: 0,
+        height: 44,
+        padding: "0 20px",
+        textAlign: "left",
+        fontSize: 11,
+        fontWeight: 600,
+        textTransform: "uppercase",
+        letterSpacing: "0.07em",
+        color: sorted ? "#007AFF" : "#999",
+        borderBottom: "1px solid #ebebeb",
+        borderRight: "1px solid #f0f0f0",
+        backgroundColor: "#fafafa",
+        whiteSpace: "nowrap",
+        userSelect: "none",
+        width: header.getSize(),
+        minWidth: 80,
+        boxSizing: "border-box",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+        {!isSystemCol && (
+          <button
+            {...attributes}
+            {...listeners}
+            style={{
+              background: "none",
+              border: "none",
+              cursor: isDragging ? "grabbing" : "grab",
+              padding: "4px",
+              margin: "-4px 0",
+              color: "#ccc",
+              display: "flex",
+              alignItems: "center",
+            }}
+            onMouseEnter={(e) => (e.currentTarget.style.color = "#007AFF")}
+            onMouseLeave={(e) => (e.currentTarget.style.color = "#ccc")}
+          >
+            <GripVertical size={12} />
+          </button>
+        )}
+        <div
+          onClick={canSort ? header.column.getToggleSortingHandler() : undefined}
+          style={{ cursor: canSort ? "pointer" : "default", display: "flex", alignItems: "center", gap: 5 }}
+        >
+          {flexRender(header.column.columnDef.header, header.getContext())}
+          {canSort && (
+            <span style={{ display: "flex", opacity: sorted ? 1 : 0.3 }}>
+              {sorted === "asc" ? (
+                <ChevronUp size={12} />
+              ) : sorted === "desc" ? (
+                <ChevronDown size={12} />
+              ) : (
+                <ChevronsUpDown size={12} />
+              )}
+            </span>
+          )}
+        </div>
+      </div>
+      {/* Column resize handle */}
+      {header.column.getCanResize() && (
+        <div
+          onMouseDown={header.getResizeHandler()}
+          onTouchStart={header.getResizeHandler()}
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            position: "absolute",
+            right: 0,
+            top: 0,
+            height: "100%",
+            width: 6,
+            cursor: "col-resize",
+            userSelect: "none",
+            touchAction: "none",
+            zIndex: 20,
+            backgroundColor: header.column.getIsResizing() ? "rgba(0,122,255,0.5)" : "transparent",
+            transition: "background-color 0.1s",
+          }}
+          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = "rgba(0,122,255,0.3)")}
+          onMouseLeave={(e) => {
+            if (!header.column.getIsResizing()) e.currentTarget.style.backgroundColor = "transparent";
+          }}
+        />
+      )}
+    </th>
+  );
+};
 
 // ─── JSON Inspector Modal ────────────────────────────────────────────────────
 
@@ -715,6 +830,7 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
           </span>
         ),
         enableSorting: true,
+        filterFn: "advancedFilter" as any,
       }),
     ];
 
@@ -749,6 +865,7 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
           ),
           enableSorting: true,
           sortingFn: "alphanumeric",
+          filterFn: "advancedFilter" as any,
         })
       );
 
@@ -1198,97 +1315,33 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
 
           {/* ── Table scroll area ── */}
           <div style={{ flex: 1, overflow: "auto", minHeight: 0 }}>
-            <table style={{ 
-              width: "100%", 
-              borderCollapse: "separate", 
-              borderSpacing: 0,
-              tableLayout: "fixed" 
-            }}>
-              <thead>
-                {table.getHeaderGroups().map((headerGroup) => (
-                  <tr key={headerGroup.id}>
-                    {headerGroup.headers.map((header) => {
-                      const sorted = header.column.getIsSorted();
-                      const canSort = header.column.getCanSort();
-                      return (
-                        <th
-                          key={header.id}
-                          onClick={canSort ? header.column.getToggleSortingHandler() : undefined}
-                          style={{
-                            position: "sticky",
-                            top: 0,
-                            height: 44,
-                            padding: "0 20px",
-                            textAlign: "left",
-                            fontSize: 11,
-                            fontWeight: 600,
-                            textTransform: "uppercase",
-                            letterSpacing: "0.07em",
-                            color: sorted ? "#007AFF" : "#999",
-                            borderBottom: "1px solid #ebebeb",
-                            borderRight: "1px solid #f0f0f0",
-                            backgroundColor: "#fafafa",
-                            whiteSpace: "nowrap",
-                            zIndex: 10,
-                            cursor: canSort ? "pointer" : "default",
-                            userSelect: "none",
-                            transition: "color 0.15s",
-                            width: header.getSize(),
-                            minWidth: 80,
-                            boxSizing: "border-box",
-                          }}
-                        >
-                          <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
-                            {flexRender(header.column.columnDef.header, header.getContext())}
-                            {canSort && (
-                              <span style={{ display: "flex", opacity: sorted ? 1 : 0.3 }}>
-                                {sorted === "asc" ? (
-                                  <ChevronUp size={12} />
-                                ) : sorted === "desc" ? (
-                                  <ChevronDown size={12} />
-                                ) : (
-                                  <ChevronsUpDown size={12} />
-                                )}
-                              </span>
-                            )}
-                          </div>
-                          {/* Column resize handle */}
-                          {header.column.getCanResize() && (
-                            <div
-                              onMouseDown={header.getResizeHandler()}
-                              onTouchStart={header.getResizeHandler()}
-                              onClick={(e) => e.stopPropagation()}
-                              style={{
-                                position: "absolute",
-                                right: 0,
-                                top: 0,
-                                height: "100%",
-                                width: 6,
-                                cursor: "col-resize",
-                                userSelect: "none",
-                                touchAction: "none",
-                                zIndex: 20,
-                                backgroundColor: header.column.getIsResizing()
-                                  ? "rgba(0,122,255,0.5)"
-                                  : "transparent",
-                                transition: "background-color 0.1s",
-                              }}
-                              onMouseEnter={(e) =>
-                                (e.currentTarget.style.backgroundColor = "rgba(0,122,255,0.3)")
-                              }
-                              onMouseLeave={(e) => {
-                                if (!header.column.getIsResizing())
-                                  e.currentTarget.style.backgroundColor = "transparent";
-                              }}
-                            />
-                          )}
-                        </th>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </thead>
-              <tbody>
+            <DndContext
+              sensors={dndSensors}
+              collisionDetection={closestCenter}
+              onDragEnd={handleDragEnd}
+            >
+              <table style={{ 
+                width: "100%", 
+                borderCollapse: "separate", 
+                borderSpacing: 0,
+                tableLayout: "fixed" 
+              }}>
+                <thead>
+                  {table.getHeaderGroups().map((headerGroup) => (
+                    <SortableContext
+                      key={headerGroup.id}
+                      items={headerGroup.headers.map((h) => h.column.id)}
+                      strategy={horizontalListSortingStrategy}
+                    >
+                      <tr>
+                        {headerGroup.headers.map((header) => (
+                          <DraggableHeader key={header.id} header={header} />
+                        ))}
+                      </tr>
+                    </SortableContext>
+                  ))}
+                </thead>
+                <tbody>
                 {table.getRowModel().rows.map((row, rowIndex) => (
                   <tr
                     key={row.id}
@@ -1364,6 +1417,7 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
                 ))}
               </tbody>
             </table>
+            </DndContext>
 
             {/* Empty state */}
             {data.length === 0 && !loading && (
