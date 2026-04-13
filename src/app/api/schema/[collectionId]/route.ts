@@ -11,10 +11,9 @@ export async function GET(
   try {
     const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
     const { collectionId } = await params;
-    const serviceAccount = session.serviceAccount;
-    if (!serviceAccount) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    if (!session.serviceAccount && !session.oauthToken) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    const db = getFirestore(serviceAccount);
+    const db = getFirestore(session);
 
     // Sample up to 50 documents to infer schema and null rates
     const snapshot = await db.collection(collectionId).limit(50).get();
@@ -45,10 +44,17 @@ export async function GET(
       populatedRate: totalDocs > 0 ? Math.round((info.count / totalDocs) * 100) : 0,
     }));
 
+    // ARCH-3: Persist schema to cache in the background so the next visit gets
+    // instant accurate column names without needing to re-sample documents.
+    const schemaKeys = fields.map((f) => f.name);
+    import("@/lib/metadata-cache").then(({ persistCollectionSchema }) =>
+      persistCollectionSchema(db, collectionId, schemaKeys)
+    ).catch(() => {});
+
     return NextResponse.json({ fields, totalSampled: totalDocs });
   } catch (error) {
     console.error("Schema GET Error:", error);
-    return NextResponse.json({ error: "Failed to fetch schema" }, { status: 500 });
+    return NextResponse.json({ error: "Failed to generate schema", details: (error as any).message }, { status: 500 });
   }
 }
 
@@ -59,15 +65,14 @@ export async function PATCH(
   try {
     const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
     const { collectionId } = await params;
-    const serviceAccount = session.serviceAccount;
-    if (!serviceAccount) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    if (!session.serviceAccount && !session.oauthToken) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const { oldField, newField } = await request.json();
     if (!oldField || !newField || oldField === newField) {
       return NextResponse.json({ error: "Invalid field names" }, { status: 400 });
     }
 
-    const db = getFirestore(serviceAccount);
+    const db = getFirestore(session);
     const snapshot = await db.collection(collectionId).get();
 
     if (snapshot.size > 500) {
@@ -91,6 +96,10 @@ export async function PATCH(
     });
 
     await batch.commit();
+
+    const { invalidateMetadataCache } = await import("@/lib/metadata-cache");
+    await invalidateMetadataCache(db);
+
     return NextResponse.json({ success: true, renamed: snapshot.size });
   } catch (error) {
     console.error("Schema PATCH Error:", error);

@@ -1,7 +1,20 @@
 import { SessionOptions } from "iron-session";
 
+/**
+ * The subset of fields from a Firebase Service Account JSON that we actually
+ * need. We deliberately strip everything else before writing to the cookie to
+ * stay well under the 4 KB browser header limit.
+ */
+export interface ServiceAccountCredentials {
+  type: string;
+  project_id: string;
+  client_email: string;
+  private_key: string;
+}
+
 export interface SessionData {
-  serviceAccount?: any;
+  serviceAccount?: ServiceAccountCredentials;
+  oauthToken?: string;
   projectId?: string;
 }
 

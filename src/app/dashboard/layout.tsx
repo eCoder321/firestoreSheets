@@ -22,7 +22,6 @@ import { cn } from "@/lib/cn";
 
 const navItems = [
   { name: "Dashboard", href: "/dashboard", icon: Home },
-  { name: "Collections", href: "/dashboard/collections", icon: FolderOpen },
   { name: "Users", href: "/dashboard/users", icon: Users },
   { name: "Settings", href: "/dashboard/settings", icon: Settings },
   { name: "Audit Log", href: "/dashboard/logs", icon: Activity },

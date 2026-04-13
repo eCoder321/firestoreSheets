@@ -10,10 +10,7 @@ export async function DELETE(
 ) {
   try {
     const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
-    const serviceAccount = session.serviceAccount;
-    const { collectionId } = await params;
-
-    if (!serviceAccount) {
+    if (!session.serviceAccount && !session.oauthToken) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
@@ -28,7 +25,7 @@ export async function DELETE(
       return NextResponse.json({ error: "Cannot delete more than 500 documents at once" }, { status: 400 });
     }
 
-    const db = getFirestore(serviceAccount);
+    const db = getFirestore(session);
     const batch = db.batch();
 
     for (const id of ids) {
@@ -37,6 +34,9 @@ export async function DELETE(
     }
 
     await batch.commit();
+
+    const { invalidateMetadataCache } = await import("@/lib/metadata-cache");
+    await invalidateMetadataCache(db);
 
     return NextResponse.json({ success: true, deleted: ids.length });
   } catch (error) {

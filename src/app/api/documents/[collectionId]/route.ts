@@ -10,10 +10,8 @@ export async function GET(
 ) {
   try {
     const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
-    const serviceAccount = session.serviceAccount;
     const { collectionId } = await params;
-
-    if (!serviceAccount) {
+    if (!session.serviceAccount && !session.oauthToken) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
@@ -22,7 +20,7 @@ export async function GET(
     const limitParam = searchParams.get("limit");
     const batchSize = Math.min(parseInt(limitParam ?? "50", 10) || 50, 500);
 
-    const db = getFirestore(serviceAccount);
+    const db = getFirestore(session);
     let query = db.collection(collectionId).limit(batchSize);
 
     // Apply cursor for pagination
@@ -58,7 +56,7 @@ export async function GET(
     });
   } catch (error) {
     console.error("Fetch Documents Error:", error);
-    return NextResponse.json({ error: "Failed to fetch documents" }, { status: 500 });
+    return NextResponse.json({ error: "Failed to fetch documents", details: (error as any).message, stack: (error as any).stack }, { status: 500 });
   }
 }
 
@@ -68,15 +66,17 @@ export async function POST(
 ) {
   try {
     const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
-    const serviceAccount = session.serviceAccount;
     const { collectionId } = await params;
 
-    if (!serviceAccount) {
+    if (!session.serviceAccount && !session.oauthToken) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const db = getFirestore(serviceAccount);
+    const db = getFirestore(session);
     const docRef = await db.collection(collectionId).add({});
+
+    const { invalidateMetadataCache } = await import("@/lib/metadata-cache");
+    await invalidateMetadataCache(db);
 
     return NextResponse.json({ success: true, id: docRef.id });
   } catch (error) {

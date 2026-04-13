@@ -10,15 +10,14 @@ export async function PATCH(
 ) {
   try {
     const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
-    const serviceAccount = session.serviceAccount;
     const { collectionId, docId } = await params;
     const body = await request.json();
 
-    if (!serviceAccount) {
+    if (!session.serviceAccount && !session.oauthToken) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const db = getFirestore(serviceAccount);
+    const db = getFirestore(session);
     await db.collection(collectionId).doc(docId).update(body);
 
     return NextResponse.json({ success: true });

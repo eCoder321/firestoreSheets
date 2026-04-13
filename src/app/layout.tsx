@@ -12,6 +12,8 @@ export const metadata: Metadata = {
   description: "A premium, sheet-like manager for your Firebase Firestore data.",
 };
 
+import { Providers } from "@/components/Providers";
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -20,7 +22,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="h-full">
       <body className={`${inter.variable} font-sans min-h-screen apple-gradient antialiased selection:bg-accent/20`}>
-        {children}
+        <Providers>{children}</Providers>
       </body>
     </html>
   );
