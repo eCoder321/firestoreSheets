@@ -37,8 +37,10 @@ export async function GET(
     const schema = new Set<string>();
     let lastDocId: string | null = null;
 
+    const { sanitizeFirestoreData } = await import("@/lib/firestore-utils");
+
     snapshot.forEach((doc) => {
-      const data = doc.data();
+      const data = sanitizeFirestoreData(doc.data());
       documents.push({ id: doc.id, ...data });
       Object.keys(data).forEach((key) => schema.add(key));
       lastDocId = doc.id;
@@ -47,9 +49,23 @@ export async function GET(
     // If we got fewer docs than the batch size, there are no more pages
     const hasMore = documents.length === batchSize;
 
+    let cachedSchema: string[] = [];
+    try {
+      const { getCollectionStats } = await import("@/lib/metadata-cache");
+      const stats = await getCollectionStats(db, session);
+      if (stats[collectionId] && stats[collectionId].schema) {
+        cachedSchema = stats[collectionId].schema;
+      }
+    } catch {
+      // Non-fatal if cache read fails
+    }
+
+    // Merge cached comprehensive schema with the fields found in this specific batch
+    const mergedSchema = new Set([...cachedSchema, ...Array.from(schema)]);
+
     return NextResponse.json({
       documents,
-      schema: Array.from(schema),
+      schema: Array.from(mergedSchema),
       collectionId,
       nextCursor: hasMore ? lastDocId : null,
       hasMore,

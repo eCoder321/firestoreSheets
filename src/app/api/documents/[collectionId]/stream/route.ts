@@ -43,11 +43,14 @@ export async function GET(
               return;
             }
 
-            const changes = snapshot.docChanges().map((change) => ({
-              type: change.type,
-              id: change.doc.id,
-              data: change.doc.data(),
-            }));
+            const changes = snapshot.docChanges().map((change) => {
+              const { sanitizeFirestoreData } = require("@/lib/firestore-utils");
+              return {
+                type: change.type,
+                id: change.doc.id,
+                data: sanitizeFirestoreData(change.doc.data()),
+              };
+            });
 
             if (changes.length > 0) {
               const payload = JSON.stringify(changes);

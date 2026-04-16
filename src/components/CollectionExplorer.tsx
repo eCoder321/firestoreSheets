@@ -55,14 +55,22 @@ import {
   CheckSquare,
   Square,
   GripVertical,
+  FolderTree,
+  Link as LinkIcon,
+  ExternalLink,
+  Pen,
+  Calendar,
 } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { cn } from "@/lib/cn";
 import FilterDrawer, { type ActiveFilter } from "./FilterDrawer";
 import SchemaPanel from "./SchemaPanel";
 import { DraggableHeader } from "./explorer/DraggableHeader";
 import { SubcollectionModal } from "./explorer/SubcollectionModal";
 import { JsonModal } from "./explorer/JsonModal";
+import { useExplorerStore } from "@/store/explorerStore";
+import { useFirestoreStream } from "@/hooks/useFirestoreStream";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -97,13 +105,15 @@ const EditableCell = ({
   row: any;
   column: any;
   collectionId: string;
-  onUpdate: (val: any, previousValue: any) => void;
   onViewComplex: (val: any, label: string) => void;
-  fieldType: "boolean" | "number" | "string" | "object" | "null";
+  fieldType: "boolean" | "number" | "string" | "object" | "reference" | "datetime" | "null";
 }) => {
   const [value, setValue] = useState(initialValue);
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+
+  const updateCellOptimistic = useExplorerStore((s) => s.updateCellOptimistic);
+  const revertCellEdit = useExplorerStore((s) => s.revertCellEdit);
 
   useEffect(() => {
     setValue(initialValue);
@@ -114,7 +124,7 @@ const EditableCell = ({
     if (newVal === initialValue) return;
     // ── Optimistic update: set local state immediately ──
     const prev = initialValue;
-    onUpdate(newVal, prev);
+    updateCellOptimistic(row.original.id, column.id, newVal, prev);
     setIsSaving(true);
     try {
       const res = await fetch(
@@ -130,7 +140,7 @@ const EditableCell = ({
       console.error(err);
       // Revert on failure
       setValue(initialValue);
-      onUpdate(prev, newVal);
+      revertCellEdit(row.original.id, column.id, newVal, prev);
     } finally {
       setIsSaving(false);
     }
@@ -146,12 +156,17 @@ const EditableCell = ({
         onClick={async () => {
           const newVal = !boolVal;
           const prev = boolVal;
-          onUpdate(newVal, prev);
-          await fetch(`/api/documents/${collectionId}/${row.original.id}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ [column.id]: newVal }),
-          });
+          updateCellOptimistic(row.original.id, column.id, newVal, prev);
+          try {
+            const res = await fetch(`/api/documents/${collectionId}/${row.original.id}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ [column.id]: newVal }),
+            });
+            if (!res.ok) throw new Error("Toggle failed");
+          } catch(err) {
+            revertCellEdit(row.original.id, column.id, newVal, prev);
+          }
         }}
         style={{
           display: "inline-flex",
@@ -179,55 +194,31 @@ const EditableCell = ({
     );
   }
 
-  // ── Complex object: show inspector button ──
-  if (typeof value === "object" && value !== null) {
-    return (
-      <button
-        onClick={() => onViewComplex(value, column.id)}
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 6,
-          padding: "4px 10px",
-          borderRadius: 8,
-          border: "1px solid #e8e8e8",
-          backgroundColor: "#f8f8f8",
-          color: "#888",
-          fontSize: 12,
-          fontWeight: 500,
-          cursor: "pointer",
-          transition: "all 0.15s",
-          fontFamily: "inherit",
-        }}
-      >
-        <Braces size={13} />
-        <span>View Map</span>
-      </button>
-    );
-  }
-
-  // ── Null / undefined ──
-  if (value === null || value === undefined) {
-    return (
-      <span
-        onClick={() => setIsEditing(true)}
-        style={{ color: "#ccc", fontStyle: "italic", fontSize: 13, cursor: "text" }}
-      >
-        null
-      </span>
-    );
-  }
-
-  // ── Editable (number or string) ──
+  // ── Editable (number or string or reference or datetime) ──
   if (isEditing) {
+    let inputValue = value ?? "";
+    if (fieldType === "reference") inputValue = value?.path ?? "";
+    else if (fieldType === "datetime") {
+      const d = value?.value ? new Date(value.value) : new Date();
+      inputValue = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    }
+
     return (
       <input
         autoFocus
-        type={fieldType === "number" ? "number" : "text"}
-        value={value ?? ""}
-        onChange={(e) =>
-          setValue(fieldType === "number" ? parseFloat(e.target.value) : e.target.value)
+        type={
+          fieldType === "number" ? "number" : 
+          fieldType === "datetime" ? "datetime-local" : "text"
         }
+        value={inputValue}
+        onChange={(e) => {
+          const raw = e.target.value;
+          let pendingVal: any = raw;
+          if (fieldType === "number") pendingVal = parseFloat(raw);
+          if (fieldType === "reference") pendingVal = { __type: "reference", path: raw };
+          if (fieldType === "datetime") pendingVal = { __type: "datetime", value: new Date(raw).toISOString() };
+          setValue(pendingVal);
+        }}
         onBlur={onBlur}
         onKeyDown={(e) => {
           const parentCell = e.currentTarget.closest("td") as HTMLElement;
@@ -258,6 +249,112 @@ const EditableCell = ({
     );
   }
 
+  // ── Document Reference: clickable pill ──
+  if (fieldType === "reference" || (typeof value === "object" && value !== null && value.__type === "reference")) {
+    const p = value?.path ?? "";
+    const segments = p.split("/");
+    const colId = segments.length > 1 ? segments.slice(0, -1).join("/") : p;
+    const docId = segments.length > 1 ? segments[segments.length - 1] : p;
+
+    return (
+      <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+        <a 
+          href={`/dashboard/${encodeURIComponent(colId)}?search=${encodeURIComponent(docId)}`}
+          target="_blank"
+          onClick={(e) => e.stopPropagation()} // Prevent double-click from editing immediately on the link
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 4,
+            padding: "4px 8px",
+            borderRadius: 6,
+            backgroundColor: "#eef2ff",
+            color: "#4f46e5",
+            fontSize: 12,
+            fontWeight: 600,
+            textDecoration: "none",
+            fontFamily: "ui-monospace, 'SF Mono', Menlo, monospace",
+          }}
+          title={`Open Document: ${p}`}
+        >
+          <span>{p}</span>
+          <ExternalLink size={12} />
+        </a>
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            setIsEditing(true);
+          }}
+          style={{ background: "none", border: "none", cursor: "pointer", color: "#9ca3af", padding: 2 }}
+          title="Edit Reference"
+        >
+          <Pen size={12} />
+        </button>
+      </div>
+    );
+  }
+
+  // ── Datetime ──
+  if (fieldType === "datetime" || (typeof value === "object" && value !== null && value.__type === "datetime")) {
+    const rawVal = value?.value;
+    const displayStr = rawVal ? new Date(rawVal).toLocaleString() : "";
+    return (
+      <div 
+        onDoubleClick={() => setIsEditing(true)}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 6,
+          cursor: "text",
+          width: "100%",
+          height: "100%",
+        }}
+      >
+        <Calendar size={12} style={{ opacity: 0.5 }} />
+        <span style={{ fontSize: 13, fontFamily: "ui-monospace, 'SF Mono', Menlo, monospace" }}>
+          {displayStr}
+        </span>
+      </div>
+    );
+  }
+
+  // ── Complex object: show inspector button ──
+  if (typeof value === "object" && value !== null) {
+    return (
+      <button
+        onClick={() => onViewComplex(value, column.id)}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 6,
+          padding: "4px 10px",
+          borderRadius: 8,
+          border: "1px solid #e8e8e8",
+          backgroundColor: "#f8f8f8",
+          color: "#888",
+          fontSize: 12,
+          fontWeight: 500,
+          cursor: "pointer",
+          transition: "all 0.15s",
+          fontFamily: "inherit",
+        }}
+      >
+        <Braces size={13} />
+        <span>View Map</span>
+      </button>
+    );
+  }
+  // ── Null / undefined ──
+  if (value === null || value === undefined) {
+    return (
+      <span
+        onClick={() => setIsEditing(true)}
+        style={{ color: "#ccc", fontStyle: "italic", fontSize: 13, cursor: "text" }}
+      >
+        null
+      </span>
+    );
+  }
   return (
     <div
       onDoubleClick={() => setIsEditing(true)}
@@ -292,13 +389,17 @@ const EditableCell = ({
 };
 
 // ─── Infer field type from schema data ────────────────────────────────────────
-function inferFieldType(data: any[], field: string): "boolean" | "number" | "string" | "object" | "null" {
+function inferFieldType(data: any[], field: string): "boolean" | "number" | "string" | "object" | "reference" | "datetime" | "null" {
   for (const row of data) {
     const val = row[field];
     if (val === null || val === undefined) continue;
     if (typeof val === "boolean") return "boolean";
     if (typeof val === "number") return "number";
-    if (typeof val === "object") return "object";
+    if (typeof val === "object") {
+      if (val !== null && val.__type === "reference") return "reference";
+      if (val !== null && val.__type === "datetime") return "datetime";
+      return "object";
+    }
     return "string";
   }
   return "string";
@@ -343,36 +444,52 @@ function downloadFile(content: string, filename: string, mimeType: string) {
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 export default function CollectionExplorer({ collectionId }: CollectionExplorerProps) {
-  // ── Core data ──
-  const [data, setData] = useState<any[]>([]);
-  const [schema, setSchema] = useState<string[]>([]);
+  const {
+    data,
+    schema,
+    selectedRows,
+    lastSelectedIndex,
+    undoStack,
+    initialize: initStore,
+    appendData,
+    removeMultipleDocuments,
+    removeDocument,
+    toggleRowSelection,
+    toggleAllSelection,
+  } = useExplorerStore();
+
   const [loading, setLoading] = useState(true);
   const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeJson, setActiveJson] = useState<{ data: any; label: string } | null>(null);
+  const [activeSubdoc, setActiveSubdoc] = useState<string | null>(null);
 
-  // ── Infinite scroll ──
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
-  // ── Bulk selection ──
-  const [selectedRows, setSelectedRows] = useState<Set<string>>(new Set());
-  const [lastSelectedIndex, setLastSelectedIndex] = useState<number | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
-  // ── Panels ──
   const [showFilterDrawer, setShowFilterDrawer] = useState(false);
   const [showSchemaPanel, setShowSchemaPanel] = useState(false);
   const [activeFilters, setActiveFilters] = useState<ActiveFilter[]>([]);
 
-  // ── Sort, Filter, Undo, Column sizing, Column order ──
   const [sorting, setSorting] = useState<SortingState>([]);
-  const [globalFilter, setGlobalFilter] = useState("");
+  
+  const searchParams = useSearchParams();
+  const searchParamValue = searchParams?.get("search");
+  const [globalFilter, setGlobalFilter] = useState(searchParamValue || "");
+
+  useEffect(() => {
+    if (searchParamValue) {
+      setGlobalFilter(searchParamValue);
+    }
+  }, [searchParamValue]);
+
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
-  const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
+  
   const [columnSizing, setColumnSizing] = useState<ColumnSizingState>(() => {
     try {
       const stored = localStorage.getItem(`col-sizing-${collectionId}`);
@@ -386,16 +503,13 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
     } catch { return []; }
   });
 
-  // ── Export dropdown ──
   const [showExport, setShowExport] = useState(false);
   const exportRef = useRef<HTMLDivElement>(null);
 
-  // DnD sensors for column reordering
   const dndSensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } })
   );
 
-  // Close export dropdown on outside click
   useEffect(() => {
     const handler = (e: MouseEvent) => {
       if (exportRef.current && !exportRef.current.contains(e.target as Node)) {
@@ -406,14 +520,13 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
-  // ── Fetch first page ──
   const fetchData = async () => {
     try {
+      setLoading(true);
       const res = await fetch(`/api/documents/${collectionId}`);
       const result = await res.json();
       if (result.error) throw new Error(result.error);
-      setData(result.documents || []);
-      setSchema(result.schema || []);
+      initStore(collectionId, result.documents || [], result.schema || []);
       setNextCursor(result.nextCursor ?? null);
       setHasMore(result.hasMore ?? false);
     } catch (err: any) {
@@ -423,7 +536,6 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
     }
   };
 
-  // ── Fetch next page and APPEND ──
   const fetchMore = useCallback(async () => {
     if (!hasMore || isLoadingMore || !nextCursor) return;
     setIsLoadingMore(true);
@@ -431,14 +543,7 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
       const res = await fetch(`/api/documents/${collectionId}?cursor=${nextCursor}`);
       const result = await res.json();
       if (result.error) throw new Error(result.error);
-      setData((prev) => [...prev, ...(result.documents || [])]);
-      // Merge new schema keys dynamically
-      setSchema((prev) => {
-        const existing = new Set(prev);
-        const incoming: string[] = result.schema || [];
-        const merged = [...prev, ...incoming.filter((k) => !existing.has(k))];
-        return merged;
-      });
+      appendData(result.documents || [], result.schema || []);
       setNextCursor(result.nextCursor ?? null);
       setHasMore(result.hasMore ?? false);
     } catch (err: any) {
@@ -446,37 +551,33 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
     } finally {
       setIsLoadingMore(false);
     }
-  }, [collectionId, hasMore, isLoadingMore, nextCursor]);
+  }, [collectionId, hasMore, isLoadingMore, nextCursor, appendData]);
 
   useEffect(() => {
     fetchData();
   }, [collectionId]);
 
-  // ── Undo: Cmd+Z / Ctrl+Z ──
+  useFirestoreStream(collectionId, Math.max(50, data.length));
+
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "z" && undoStack.length > 0) {
+      if ((e.metaKey || e.ctrlKey) && e.key === "z") {
         e.preventDefault();
-        const last = undoStack[undoStack.length - 1];
-        // Revert: set local state and call API with previous value
-        setData((old) =>
-          old.map((row) =>
-            row.id === last.docId ? { ...row, [last.field]: last.previousValue } : row
-          )
-        );
-        setUndoStack((s) => s.slice(0, -1));
-        fetch(`/api/documents/${collectionId}/${last.docId}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ [last.field]: last.previousValue }),
-        });
+        const last = useExplorerStore.getState().popUndo();
+        if (last) {
+          useExplorerStore.getState().revertCellEdit(last.docId, last.field, last.newValue, last.previousValue);
+          fetch(`/api/documents/${collectionId}/${last.docId}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ [last.field]: last.previousValue }),
+          });
+        }
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [undoStack, collectionId]);
+  }, [collectionId]);
 
-  // ── IntersectionObserver: infinite scroll sentinel ──
   useEffect(() => {
     const sentinel = sentinelRef.current;
     if (!sentinel) return;
@@ -492,7 +593,6 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
     return () => observer.disconnect();
   }, [hasMore, isLoadingMore, fetchMore]);
 
-  // ── Apply active filters to columnFilters state ──
   useEffect(() => {
     const newFilters: ColumnFiltersState = activeFilters
       .filter((f) => f.condition === "isEmpty" || f.value.trim() !== "")
@@ -500,7 +600,6 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
     setColumnFilters(newFilters);
   }, [activeFilters]);
 
-  // ── Bulk delete handler ──
   const handleBulkDelete = async () => {
     const ids = Array.from(selectedRows);
     setIsDeleting(true);
@@ -512,8 +611,7 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
       });
       const result = await res.json();
       if (result.error) throw new Error(result.error);
-      setData((prev) => prev.filter((d) => !selectedRows.has(d.id)));
-      setSelectedRows(new Set());
+      removeMultipleDocuments(ids);
     } catch (err: any) {
       alert(err.message ?? "Bulk delete failed");
     } finally {
@@ -522,12 +620,10 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
     }
   };
 
-  // ── Column reorder handler ──
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
     setColumnOrder((currentOrder) => {
-      // If columnOrder is empty, initialize from current column ids
       const ids = currentOrder.length > 0 ? currentOrder : table.getAllLeafColumns().map((c) => c.id);
       const oldIndex = ids.indexOf(String(active.id));
       const newIndex = ids.indexOf(String(over.id));
@@ -557,26 +653,11 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
     try {
       const res = await fetch(`/api/documents/${collectionId}/${docId}`, { method: "DELETE" });
       if (!res.ok) throw new Error("Delete failed");
-      setData((prev) => prev.filter((d) => d.id !== docId));
+      removeDocument(docId);
     } catch (err: any) {
       alert(err.message);
     }
   };
-
-  // Optimistic update: called immediately before API call
-  const updateData = useCallback(
-    (rowIndex: number, columnId: string, newValue: any, previousValue: any) => {
-      setData((old) =>
-        old.map((row, i) => (i === rowIndex ? { ...old[rowIndex]!, [columnId]: newValue } : row))
-      );
-      // Push to undo stack (cap at 20)
-      setUndoStack((s) => [
-        ...s.slice(-19),
-        { docId: data[rowIndex]?.id, field: columnId, previousValue, newValue },
-      ]);
-    },
-    [data]
-  );
 
   // Infer types from actual data
   const fieldTypes = useMemo(() => {
@@ -623,6 +704,10 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
                 <Hash size={12} />
               ) : fieldTypes[key] === "boolean" ? (
                 <ToggleRight size={12} />
+              ) : fieldTypes[key] === "reference" ? (
+                <LinkIcon size={12} />
+              ) : fieldTypes[key] === "datetime" ? (
+                <Calendar size={12} />
               ) : fieldTypes[key] === "object" ? (
                 <Braces size={12} />
               ) : (
@@ -638,7 +723,6 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
               column={info.column}
               collectionId={collectionId}
               fieldType={fieldTypes[key] ?? "string"}
-              onUpdate={(val, prev) => updateData(info.row.index, info.column.id, val, prev)}
               onViewComplex={(val, label) => setActiveJson({ data: val, label })}
             />
           ),
@@ -653,35 +737,68 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
         id: "actions",
         header: () => null,
         cell: (info) => (
-          <button
-            onClick={() => handleDeleteDocument(info.row.original.id)}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              width: 32,
-              height: 32,
-              borderRadius: 8,
-              border: "none",
-              backgroundColor: "transparent",
-              cursor: "pointer",
-              color: "#ccc",
-              opacity: 0,
-              transition: "all 0.15s",
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = "#fef2f2";
-              e.currentTarget.style.color = "#ef4444";
-              e.currentTarget.style.opacity = "1";
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = "transparent";
-              e.currentTarget.style.color = "#ccc";
-              e.currentTarget.style.opacity = "0";
-            }}
-          >
-            <Trash2 size={15} />
-          </button>
+          <div style={{ display: "flex", gap: 4 }}>
+            <button
+              title="View subcollections"
+              onClick={() => setActiveSubdoc(info.row.original.id)}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                width: 32,
+                height: 32,
+                borderRadius: 8,
+                border: "none",
+                backgroundColor: "transparent",
+                cursor: "pointer",
+                color: "#ccc",
+                opacity: 0,
+                transition: "all 0.15s",
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.backgroundColor = "rgba(168,85,247,0.1)";
+                e.currentTarget.style.color = "#a855f7";
+                e.currentTarget.style.opacity = "1";
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.backgroundColor = "transparent";
+                e.currentTarget.style.color = "#ccc";
+                e.currentTarget.style.opacity = "0";
+              }}
+            >
+              <FolderTree size={16} />
+            </button>
+            <button
+              title="Delete document"
+              onClick={() => handleDeleteDocument(info.row.original.id)}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                width: 32,
+                height: 32,
+                borderRadius: 8,
+                border: "none",
+                backgroundColor: "transparent",
+                cursor: "pointer",
+                color: "#ccc",
+                opacity: 0,
+                transition: "all 0.15s",
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.backgroundColor = "#fef2f2";
+                e.currentTarget.style.color = "#ef4444";
+                e.currentTarget.style.opacity = "1";
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.backgroundColor = "transparent";
+                e.currentTarget.style.color = "#ccc";
+                e.currentTarget.style.opacity = "0";
+              }}
+            >
+              <Trash2 size={15} />
+            </button>
+          </div>
         ),
         enableSorting: false,
       }),
@@ -695,10 +812,7 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
           const allSelected = allIds.length > 0 && allIds.every((id) => selectedRows.has(id));
           return (
             <button
-              onClick={() => {
-                if (allSelected) setSelectedRows(new Set());
-                else setSelectedRows(new Set(allIds));
-              }}
+              onClick={() => toggleAllSelection(allIds)}
               style={{ background: "none", border: "none", cursor: "pointer", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", color: allSelected ? "var(--accent)" : "var(--text-tertiary)" }}
             >
               {allSelected ? <CheckSquare size={16} /> : <Square size={16} />}
@@ -711,20 +825,7 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
           const rowIndex = info.row.index;
           return (
             <button
-              onClick={(e) => {
-                if (e.shiftKey && lastSelectedIndex !== null) {
-                  const rows = table.getRowModel().rows;
-                  const [lo, hi] = [Math.min(lastSelectedIndex, rowIndex), Math.max(lastSelectedIndex, rowIndex)];
-                  const newSet = new Set(selectedRows);
-                  for (let i = lo; i <= hi; i++) newSet.add(rows[i].original.id);
-                  setSelectedRows(newSet);
-                } else {
-                  const newSet = new Set(selectedRows);
-                  if (isSelected) newSet.delete(id); else newSet.add(id);
-                  setSelectedRows(newSet);
-                  setLastSelectedIndex(rowIndex);
-                }
-              }}
+              onClick={(e) => toggleRowSelection(id, rowIndex, !!e.shiftKey)}
               style={{ background: "none", border: "none", cursor: "pointer", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", color: isSelected ? "var(--accent)" : "var(--text-tertiary)" }}
             >
               {isSelected ? <CheckSquare size={15} /> : <Square size={15} />}
@@ -738,7 +839,7 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
     ];
 
     return [...checkboxColumn, ...baseColumns, ...dynamicColumns, ...actionColumn];
-  }, [schema, collectionId, fieldTypes, updateData, data, selectedRows, lastSelectedIndex]);
+  }, [schema, collectionId, fieldTypes, data, selectedRows, lastSelectedIndex]);
 
   const table = useReactTable({
     data,
@@ -767,12 +868,23 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
     getFilteredRowModel: getFilteredRowModel(),
     enableSorting: true,
     enableColumnResizing: true,
-    globalFilterFn: "includesString",
+    globalFilterFn: "myGlobalFilter",
     filterFns: {
+      myGlobalFilter: (row, columnId, filterValue) => {
+        const cell = row.getValue(columnId);
+        const str = cell !== null && typeof cell === "object" && (cell as any).__type === "reference" 
+          ? (cell as any).path 
+          : String(cell ?? "");
+        return str.toLowerCase().includes(String(filterValue).toLowerCase());
+      },
       advancedFilter: (row, columnId, filterValue) => {
         const cell = row.getValue(columnId);
         const { condition, value } = filterValue as { condition: string; value: string };
-        const cellStr = cell !== null && cell !== undefined ? String(cell).toLowerCase() : "";
+        const rawStr = cell !== null && typeof cell === "object" && (cell as any).__type === "reference"
+          ? (cell as any).path
+          : (cell !== null && cell !== undefined ? String(cell) : "");
+        
+        const cellStr = rawStr.toLowerCase();
         const val = value.toLowerCase();
         if (condition === "isEmpty") return cellStr === "";
         if (condition === "equals") return cellStr === val;
@@ -1287,8 +1399,8 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
             }}
           >
             <span>
-              {globalFilter
-                ? `${table.getRowModel().rows.length} of ${data.length} loaded`
+              {globalFilter || Object.keys(columnFilters).length > 0
+                ? `${table.getRowModel().rows.length} matching rows (${data.length} total loaded)`
                 : `${data.length} documents loaded`}
               {hasMore && <span style={{ marginLeft: 6, color: "#007AFF" }}>· scroll for more</span>}
               {sorting.length > 0 && (
@@ -1418,6 +1530,16 @@ export default function CollectionExplorer({ collectionId }: CollectionExplorerP
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* ── Collection Modals ── */}
+      {activeSubdoc && (
+        <SubcollectionModal
+          isOpen={!!activeSubdoc}
+          onClose={() => setActiveSubdoc(null)}
+          docId={activeSubdoc}
+          collectionId={collectionId}
+        />
+      )}
 
       {/* ── JSON Inspector Modal ── */}
       <JsonModal

@@ -18,7 +18,11 @@ export async function PATCH(
     }
 
     const db = getFirestore(session);
-    await db.collection(collectionId).doc(docId).update(body);
+    
+    const { deserializeFirestoreData } = await import("@/lib/firestore-utils");
+    const deserializedBody = deserializeFirestoreData(db, body);
+
+    await db.collection(collectionId).doc(docId).update(deserializedBody);
 
     return NextResponse.json({ success: true });
   } catch (error) {
