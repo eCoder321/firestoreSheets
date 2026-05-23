@@ -37,14 +37,12 @@ export async function DELETE(
 ) {
   try {
     const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
-    const serviceAccount = session.serviceAccount;
     const { collectionId, docId } = await params;
-
-    if (!serviceAccount) {
+    if (!session.serviceAccount && !session.oauthToken) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const db = getFirestore(serviceAccount);
+    const db = getFirestore(session);
     await db.collection(collectionId).doc(docId).delete();
 
     return NextResponse.json({ success: true });
