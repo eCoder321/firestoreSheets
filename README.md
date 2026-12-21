@@ -1,36 +1,43 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# FirestoreSheets
 
-## Getting Started
+A spreadsheet-style explorer for Cloud Firestore.
 
-First, run the development server:
+I built FirestoreSheets as a personal developer tool. When I was building apps on Firestore, I wanted to scan a collection across many documents, compare fields, and inspect nested data without opening documents one by one.
 
-```bash
+FirestoreSheets puts documents in rows and fields in columns. You can search and filter the table, reorder columns, inspect nested values and subcollections, and open document references. The explorer also supports inline edits, bulk actions, a schema panel, and CSV or JSON export.
+
+Built with TypeScript, Next.js, React, Tailwind CSS, TanStack Table, and Zustand. The server uses the Firebase Admin SDK or Firestore REST API, depending on how you connect. NextAuth handles Google sign-in.
+
+## Run locally
+
+Use Node.js 24 and a Firebase project with Cloud Firestore enabled. A test project with sample records is enough to explore the app.
+
+```sh
+npm ci
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000). Create a local `.env.local` file with a random `SECRET_COOKIE_PASSWORD` of at least 32 characters before connecting. Choose either connection method.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- **Service Account JSON** uses a credentials file from a service account with access to the Firestore project. Use read-only access for browsing and exporting.
+- **Google sign-in** uses your Google account's access. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from an OAuth web client, `NEXTAUTH_URL=http://localhost:3000`, and a random `NEXTAUTH_SECRET`. Register `http://localhost:3000/api/auth/callback/google` as the client's redirect URI.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Keep credentials and `.env.local` out of source control. Restart the dev server after setting environment variables.
 
-## Learn More
+Run `npm run build` for a production build. The [Dockerfile](Dockerfile) packages the standalone Next.js server. The current build is blocked by an undefined `collectionId` in the [bulk documents route](src/app/api/documents/%5BcollectionId%5D/bulk/route.ts).
 
-To learn more about Next.js, take a look at the following resources:
+## Example workflow
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Create a collection called `orders` in a test database and add a few documents with fields like these.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+| Document ID | status | total |
+| --- | --- | ---: |
+| order-101 | pending | 24 |
+| order-102 | shipped | 48 |
+| order-103 | pending | 15 |
 
-## Deploy on Vercel
+Connect the project, open **orders**, and filter **status** to **pending**. The table should show `order-101` and `order-103`. Open **Schema** to inspect the fields, then use **Export** to download the filtered rows.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Checks
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Run `npm run lint` for ESLint. The repository includes two lightweight SDK checks. `node test-firestore-oauth.js` checks whether the SDK exposes its default-credentials helper. `node test-firestore.js` uses dummy credentials and currently reports an initialization error. Use the example above with a test project to verify the connection, document browsing, filtering, and export end to end.
